@@ -1,0 +1,20 @@
+# mcpp / C++ build artifacts
+/target/
+/.mcpp/
+*.pcm
+*.o
+*.obj
+.cache/
+
+# xlings runtime state
+.xlings/
+
+# Web frontend
+apps/web/node_modules/
+apps/web/dist/
+
+# Local runtime config / secrets
+config/noema.json
+*.local.json
+.env
+.env.*

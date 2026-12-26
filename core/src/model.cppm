@@ -1,0 +1,102 @@
+export module noema.model;
+
+import std;
+
+export namespace noema::model {
+
+struct ChannelConfig {
+    std::string id{};
+    std::string protocol{"onebot_v11"};
+    std::string driver{"deepsuki"};
+    std::string subos_name{};
+    std::string endpoint{};
+    std::string access_token{};
+    bool enabled{true};
+};
+
+struct AgentConfig {
+    std::string id{};
+    std::string kind{"claude_cli"};
+    std::string command{};
+    std::string subos_name{};
+    std::string persona_file{};
+    std::vector<std::string> bind_channels{};
+    bool enabled{true};
+};
+
+struct AppConfig {
+    std::string listen_host{"127.0.0.1"};
+    std::uint16_t listen_port{8787};
+    std::string web_dist_dir{"apps/web/dist"};
+    std::string personas_dir{"config/personas"};
+    std::vector<ChannelConfig> channels{};
+    std::vector<AgentConfig> agents{};
+};
+
+struct IncomingMessage {
+    std::string channel_id{};
+    std::string chat_id{};
+    std::string chat_type{"group"};
+    std::string sender_id{};
+    std::string sender_name{};
+    std::string text{};
+    std::vector<std::string> attachments{};
+    std::int64_t timestamp{0};
+};
+
+struct OutgoingMessage {
+    std::string channel_id{};
+    std::string chat_id{};
+    std::string chat_type{"group"};
+    std::string text{};
+};
+
+struct BindingView {
+    std::string channel_id{};
+    std::string agent_id{};
+};
+
+struct SessionView {
+    std::string key{};
+    std::string session_id{};
+};
+
+struct PersonaDocument {
+    std::string agent_id{};
+    std::string path{};
+    std::string content{};
+};
+
+struct StatusSnapshot {
+    std::string service{"noema"};
+    std::string version{"0.1.0"};
+    std::string listen_host{};
+    std::uint16_t listen_port{0};
+    std::size_t channel_count{0};
+    std::size_t agent_count{0};
+    std::size_t active_sessions{0};
+    std::vector<std::string> enabled_channels{};
+    std::vector<std::string> enabled_agents{};
+};
+
+std::expected<std::string, std::string> to_json(const AppConfig& config);
+std::expected<AppConfig, std::string> parse_config_json(std::string_view json_text);
+std::expected<AppConfig, std::string> load_config_file(const std::filesystem::path& path);
+std::expected<void, std::string> save_config_file(const std::filesystem::path& path, const AppConfig& config);
+
+std::expected<std::string, std::string> to_json(const ChannelConfig& channel);
+std::expected<std::string, std::string> to_json(const std::vector<ChannelConfig>& channels);
+std::expected<ChannelConfig, std::string> parse_channel_json(std::string_view json_text);
+
+std::expected<std::string, std::string> to_json(const AgentConfig& agent);
+std::expected<std::string, std::string> to_json(const std::vector<AgentConfig>& agents);
+std::expected<std::string, std::string> to_json(const std::vector<BindingView>& bindings);
+std::expected<std::string, std::string> to_json(const std::vector<SessionView>& sessions);
+std::expected<std::string, std::string> to_json(const PersonaDocument& doc);
+std::expected<PersonaDocument, std::string> parse_persona_json(std::string_view json_text);
+
+std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);
+std::expected<std::string, std::string> to_json(const IncomingMessage& msg);
+std::expected<IncomingMessage, std::string> parse_incoming_json(std::string_view json_text);
+
+}  // namespace noema::model

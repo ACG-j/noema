@@ -1,0 +1,64 @@
+{
+  "listen_host": "127.0.0.1",
+  "listen_port": 8787,
+  "web_dist_dir": "apps/web/dist",
+  "personas_dir": "config/personas",
+  "channels": [
+    {
+      "id": "qq_deepsuki",
+      "protocol": "onebot_v11",
+      "driver": "deepsuki",
+      "subos_name": "qq-deepsuki",
+      "endpoint": "ws://127.0.0.1:3001",
+      "access_token": "",
+      "enabled": true
+    },
+    {
+      "id": "qq_napcat",
+      "protocol": "onebot_v11",
+      "driver": "napcat",
+      "subos_name": "qq-napcat",
+      "endpoint": "ws://127.0.0.1:3002",
+      "access_token": "",
+      "enabled": false
+    }
+  ],
+  "agents": [
+    {
+      "id": "agent_claude",
+      "kind": "claude_cli",
+      "command": "claude",
+      "subos_name": "",
+      "persona_file": "config/personas/default.SOUL.md",
+      "bind_channels": ["qq_deepsuki"],
+      "enabled": true
+    },
+    {
+      "id": "agent_codex",
+      "kind": "codex_cli",
+      "command": "codex",
+      "subos_name": "",
+      "persona_file": "config/personas/default.SOUL.md",
+      "bind_channels": [],
+      "enabled": false
+    },
+    {
+      "id": "agent_dsh",
+      "kind": "dsh_rpc",
+      "command": "dsh",
+      "subos_name": "",
+      "persona_file": "config/personas/default.SOUL.md",
+      "bind_channels": [],
+      "enabled": false
+    },
+    {
+      "id": "agent_miyu",
+      "kind": "miyu_forward",
+      "command": "miyu-im",
+      "subos_name": "",
+      "persona_file": "",
+      "bind_channels": [],
+      "enabled": false
+    }
+  ]
+}
