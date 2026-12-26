@@ -114,5 +114,10 @@ mcpp test
 cd apps/web && pnpm build
 
 # 3. 检查文件行数是否触及 400/600 红线
-wc -l core/src/**/*.cpp core/src/*.cppm apps/cli/*.cpp
+wc -l core/src/*.cppm core/src/*/*.cpp apps/cli/*.cpp tests/*.cpp apps/web/src/*.ts
+
+# 4. OpenKAL 双架构交叉编译与合并打包验证（按需）
+mcpp build --target x86_64-openkal
+mcpp build --target aarch64-openkal
+mcpp pack noema --target x86_64-openkal --target aarch64-openkal --pkg-format okb
 ```

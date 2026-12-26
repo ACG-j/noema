@@ -36,6 +36,7 @@ HttpResponseData from_json_expected(std::expected<std::string, std::string> enco
 }  // namespace
 
 HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, const RouteMatch& match) {
+    std::scoped_lock lock{mutex_};
     const auto& segs = match.segments;  // ["api", "v1", "channels", ...]
     if (segs.size() == 3) {
         if (request.method == "GET") {
@@ -51,6 +52,7 @@ HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, 
                 return error_response(409, "channel_already_exists");
             }
             config_.channels.push_back(*parsed);
+            router_.rebuild_bindings(config_);
             return from_json_expected(noema::model::to_json(*parsed), 201);
         }
         return error_response(405, "method_not_allowed");
@@ -67,6 +69,10 @@ HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, 
         }
         if (request.method == "DELETE") {
             config_.channels.erase(it);
+            for (auto& agent : config_.agents) {
+                std::erase(agent.bind_channels, id);
+            }
+            router_.rebuild_bindings(config_);
             return json_response(204, {});
         }
         return error_response(405, "method_not_allowed");
@@ -76,6 +82,7 @@ HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, 
 }
 
 HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, const RouteMatch& match) {
+    std::scoped_lock lock{mutex_};
     const auto& segs = match.segments;  // ["api", "v1", "agents", ...]
     if (segs.size() == 3) {
         if (request.method == "GET") {
@@ -171,6 +178,7 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
     }
     if (resource == "config" && segs.size() == 3) {
         if (request.method != "GET") return error_response(405, "method_not_allowed");
+        std::scoped_lock lock{mutex_};
         return from_json_expected(noema::model::to_json(config_));
     }
     if (resource == "bindings" && segs.size() == 3) {

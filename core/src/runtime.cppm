@@ -1,0 +1,77 @@
+export module noema.runtime;
+
+import std;
+import noema.model;
+import noema.channel;
+import noema.agent;
+import noema.router;
+import mcpplibs.mwrap.boost.asio;
+
+export namespace noema::runtime {
+
+struct DispatchOptions {
+    std::size_t worker_threads{2};
+    bool require_mention_in_group{false};
+};
+
+struct DispatchResult {
+    std::string channel_id{};
+    std::string chat_id{};
+    std::string agent_id{};
+    std::string session_id{};
+    std::string reply_text{};
+    std::string error{};
+    bool skipped{false};
+};
+
+class Dispatcher {
+public:
+    using ReplySink = std::function<std::expected<void, std::string>(const noema::model::OutgoingMessage&)>;
+    using CompletionCallback = std::function<void(DispatchResult)>;
+
+    Dispatcher(
+        noema::model::AppConfig config,
+        noema::router::Router& router,
+        noema::agent::Registry& registry,
+        DispatchOptions options = {});
+    ~Dispatcher();
+
+    Dispatcher(const Dispatcher&) = delete;
+    Dispatcher& operator=(const Dispatcher&) = delete;
+
+    void set_reply_sink(ReplySink sink);
+    void set_on_complete(CompletionCallback cb);
+
+    std::expected<std::size_t, std::string> start_channels(
+        boost::asio::io_context& io,
+        noema::channel::OneBotClient::StatusCallback on_status = {});
+    void stop_channels();
+
+    [[nodiscard]] DispatchResult process_sync(const noema::model::IncomingMessage& message);
+    void enqueue(noema::model::IncomingMessage message);
+    void stop();
+
+    [[nodiscard]] std::size_t channel_count() const noexcept;
+    [[nodiscard]] std::size_t connected_channel_count() const noexcept;
+
+private:
+    using WorkerStrand = boost::asio::strand<boost::asio::thread_pool::executor_type>;
+
+    WorkerStrand strand_for(std::string_view channel_id, std::string_view chat_id);
+    std::expected<void, std::string> deliver_reply(const noema::model::OutgoingMessage& outgoing);
+
+    noema::model::AppConfig config_;
+    noema::router::Router& router_;
+    noema::agent::Registry& registry_;
+    DispatchOptions options_;
+
+    std::unique_ptr<boost::asio::thread_pool> pool_{};
+    mutable std::mutex mutex_{};
+    std::unordered_map<std::string, std::unique_ptr<noema::channel::OneBotClient>> channels_{};
+    std::unordered_map<std::string, WorkerStrand> chat_strands_{};
+    ReplySink reply_sink_{};
+    CompletionCallback on_complete_{};
+    std::atomic<bool> stopping_{false};
+};
+
+}  // namespace noema::runtime

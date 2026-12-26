@@ -13,10 +13,157 @@ namespace beast = boost::beast;
 namespace http = beast::http;
 using tcp = net::ip::tcp;
 
+namespace {
+
+using RequestHandler = std::function<HttpResponseData(const HttpRequestData&)>;
+
+class HttpSession final : public std::enable_shared_from_this<HttpSession> {
+public:
+    HttpSession(tcp::socket socket, RequestHandler handler)
+        : stream_(std::move(socket)), handler_(std::move(handler)) {}
+
+    void run() {
+        stream_.expires_after(std::chrono::seconds(30));
+        http::async_read(
+            stream_,
+            buffer_,
+            req_,
+            [self = shared_from_this()](beast::error_code ec, std::size_t) { self->on_read(ec); });
+    }
+
+private:
+    void on_read(beast::error_code ec) {
+        if (ec) {
+            return;
+        }
+
+        auto reply = handler_(HttpRequestData{
+            .method = std::string{req_.method_string()},
+            .target = std::string{req_.target()},
+            .body = std::move(req_.body()),
+        });
+
+        res_.result(static_cast<http::status>(reply.status));
+        res_.version(req_.version());
+        res_.set(http::field::server, "noema/0.1.0");
+        if (!reply.body.empty()) {
+            res_.set(http::field::content_type, reply.content_type);
+        }
+        res_.set(http::field::access_control_allow_origin, "*");
+        res_.set(http::field::access_control_allow_methods, "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+        res_.set(http::field::access_control_allow_headers, "Content-Type, Authorization");
+        res_.keep_alive(false);
+        res_.body() = std::move(reply.body);
+        res_.prepare_payload();
+
+        http::async_write(
+            stream_,
+            res_,
+            [self = shared_from_this()](beast::error_code write_ec, std::size_t) { self->on_write(write_ec); });
+    }
+
+    void on_write(beast::error_code ec) {
+        (void)ec;
+        beast::error_code shutdown_ec;
+        stream_.socket().shutdown(tcp::socket::shutdown_send, shutdown_ec);
+    }
+
+    beast::tcp_stream stream_;
+    beast::flat_buffer buffer_{};
+    http::request<http::string_body> req_{};
+    http::response<http::string_body> res_{};
+    RequestHandler handler_;
+};
+
+}  // namespace
+
+class ControlServer::Listener final : public std::enable_shared_from_this<Listener> {
+public:
+    Listener(net::io_context& io, RequestHandler handler)
+        : strand_(net::make_strand(io)), acceptor_(strand_), handler_(std::move(handler)) {}
+
+    std::expected<std::uint16_t, std::string> open_and_listen(std::string_view host, std::uint16_t port) {
+        beast::error_code ec;
+        auto addr = net::ip::make_address(host, ec);
+        if (ec) {
+            return std::unexpected("invalid listen_host '" + std::string{host} + "': " + ec.message());
+        }
+        tcp::endpoint ep{addr, port};
+        acceptor_.open(ep.protocol(), ec);
+        if (ec) {
+            return std::unexpected("acceptor open failed: " + ec.message());
+        }
+        acceptor_.set_option(net::socket_base::reuse_address(true), ec);
+        if (ec) {
+            return std::unexpected("acceptor reuse_address failed: " + ec.message());
+        }
+        acceptor_.bind(ep, ec);
+        if (ec) {
+            return std::unexpected("acceptor bind failed: " + ec.message());
+        }
+        acceptor_.listen(net::socket_base::max_listen_connections, ec);
+        if (ec) {
+            return std::unexpected("acceptor listen failed: " + ec.message());
+        }
+        auto local = acceptor_.local_endpoint(ec);
+        if (ec) {
+            return std::unexpected("failed to query local endpoint: " + ec.message());
+        }
+        return local.port();
+    }
+
+    void start() {
+        net::post(strand_, [self = shared_from_this()] {
+            self->stopped_ = false;
+            self->do_accept();
+        });
+    }
+
+    void stop() {
+        net::post(strand_, [self = shared_from_this()] {
+            self->stopped_ = true;
+            beast::error_code ec;
+            self->acceptor_.cancel(ec);
+            self->acceptor_.close(ec);
+        });
+    }
+
+private:
+    void do_accept() {
+        if (stopped_ || !acceptor_.is_open()) {
+            return;
+        }
+        acceptor_.async_accept(
+            net::make_strand(acceptor_.get_executor()),
+            [self = shared_from_this()](beast::error_code ec, tcp::socket socket) {
+                self->on_accept(ec, std::move(socket));
+            });
+    }
+
+    void on_accept(beast::error_code ec, tcp::socket socket) {
+        if (stopped_) {
+            return;
+        }
+        if (!ec) {
+            std::make_shared<HttpSession>(std::move(socket), handler_)->run();
+        }
+        do_accept();
+    }
+
+    net::strand<net::io_context::executor_type> strand_;
+    tcp::acceptor acceptor_;
+    RequestHandler handler_;
+    bool stopped_{false};
+};
+
 ControlServer::ControlServer(noema::model::AppConfig config, noema::router::Router& router)
     : config_(std::move(config)), router_(router) {}
 
-noema::model::StatusSnapshot ControlServer::snapshot() const {
+ControlServer::~ControlServer() {
+    stop();
+}
+
+noema::model::StatusSnapshot ControlServer::snapshot_locked() const {
     noema::model::StatusSnapshot snap{
         .service = "noema",
         .version = "0.1.0",
@@ -33,6 +180,11 @@ noema::model::StatusSnapshot ControlServer::snapshot() const {
         if (ag.enabled) snap.enabled_agents.push_back(ag.id);
     }
     return snap;
+}
+
+noema::model::StatusSnapshot ControlServer::snapshot() const {
+    std::scoped_lock lock{mutex_};
+    return snapshot_locked();
 }
 
 HttpResponseData ControlServer::handle_http_request(const HttpRequestData& request) {
@@ -57,7 +209,13 @@ HttpResponseData ControlServer::handle_http_request(const HttpRequestData& reque
         };
     }
 
-    auto asset = load_static_asset(config_.web_dist_dir, request.target);
+    std::string web_dist_dir;
+    {
+        std::scoped_lock lock{mutex_};
+        web_dist_dir = config_.web_dist_dir;
+    }
+
+    auto asset = load_static_asset(web_dist_dir, request.target);
     if (!asset) {
         return HttpResponseData{
             .status = 404,
@@ -68,50 +226,61 @@ HttpResponseData ControlServer::handle_http_request(const HttpRequestData& reque
     return std::move(*asset);
 }
 
+std::expected<std::uint16_t, std::string> ControlServer::start_async(net::io_context& io) {
+    stop();
+
+    std::string host;
+    std::uint16_t port = 0;
+    {
+        std::scoped_lock lock{mutex_};
+        host = config_.listen_host;
+        port = config_.listen_port;
+    }
+
+    auto listener = std::make_shared<Listener>(
+        io,
+        [this](const HttpRequestData& req) { return this->handle_http_request(req); });
+
+    auto bound_port = listener->open_and_listen(host, port);
+    if (!bound_port) {
+        return std::unexpected(bound_port.error());
+    }
+
+    {
+        std::scoped_lock lock{mutex_};
+        config_.listen_port = *bound_port;
+        listener_ = std::move(listener);
+    }
+    listener_->start();
+    return *bound_port;
+}
+
+void ControlServer::stop() {
+    std::shared_ptr<Listener> listener;
+    {
+        std::scoped_lock lock{mutex_};
+        listener = std::move(listener_);
+    }
+    if (listener) {
+        listener->stop();
+    }
+}
+
 std::expected<void, std::string> ControlServer::serve_blocking() {
     try {
         net::io_context io{1};
-        auto addr = net::ip::make_address(config_.listen_host);
-        tcp::acceptor acceptor{io, tcp::endpoint{addr, config_.listen_port}};
-
-        std::println("[noema] RESTful control plane listening on {}:{}", config_.listen_host, config_.listen_port);
-
-        for (;;) {
-            tcp::socket socket{io};
-            acceptor.accept(socket);
-
-            beast::flat_buffer buffer;
-            http::request<http::string_body> req;
-            beast::error_code ec;
-            http::read(socket, buffer, req, ec);
-            if (ec) {
-                continue;
-            }
-
-            auto reply = handle_http_request(HttpRequestData{
-                .method = std::string{req.method_string()},
-                .target = std::string{req.target()},
-                .body = std::move(req.body()),
-            });
-
-            http::response<http::string_body> res{
-                static_cast<http::status>(reply.status),
-                req.version(),
-            };
-            res.set(http::field::server, "noema/0.1.0");
-            if (!reply.body.empty()) {
-                res.set(http::field::content_type, reply.content_type);
-            }
-            res.set(http::field::access_control_allow_origin, "*");
-            res.set(http::field::access_control_allow_methods, "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-            res.set(http::field::access_control_allow_headers, "Content-Type, Authorization");
-            res.keep_alive(false);
-            res.body() = std::move(reply.body);
-            res.prepare_payload();
-
-            http::write(socket, res, ec);
-            socket.shutdown(tcp::socket::shutdown_send, ec);
+        auto port = start_async(io);
+        if (!port) {
+            return std::unexpected(port.error());
         }
+        std::string host;
+        {
+            std::scoped_lock lock{mutex_};
+            host = config_.listen_host;
+        }
+        std::println("[noema] RESTful control plane listening on {}:{}", host, *port);
+        io.run();
+        return {};
     } catch (const std::exception& ex) {
         return std::unexpected(std::string{"control server error: "} + ex.what());
     }

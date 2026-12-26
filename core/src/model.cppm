@@ -41,6 +41,7 @@ struct IncomingMessage {
     std::string sender_name{};
     std::string text{};
     std::vector<std::string> attachments{};
+    bool mentioned_self{false};
     std::int64_t timestamp{0};
 };
 

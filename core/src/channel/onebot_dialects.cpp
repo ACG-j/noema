@@ -8,13 +8,15 @@ namespace noema::channel {
 
 namespace detail {
 
+using OneBotId = std::variant<std::int64_t, std::string>;
+
 struct GroupMsgParams {
-    std::string group_id{};
+    OneBotId group_id{};
     std::string message{};
 };
 
 struct PrivateMsgParams {
-    std::string user_id{};
+    OneBotId user_id{};
     std::string message{};
 };
 
@@ -24,6 +26,17 @@ struct OneBotActionEnvelope {
     Params params{};
     std::string echo{};
 };
+
+OneBotId to_onebot_id(std::string_view raw) {
+    if (!raw.empty()) {
+        std::int64_t parsed = 0;
+        auto [ptr, ec] = std::from_chars(raw.data(), raw.data() + raw.size(), parsed);
+        if (ec == std::errc{} && ptr == raw.data() + raw.size()) {
+            return parsed;
+        }
+    }
+    return std::string{raw};
+}
 
 }  // namespace detail
 
@@ -51,7 +64,11 @@ std::expected<std::string, std::string> build_onebot_send_json(
     if (outgoing.chat_type == "private") {
         detail::OneBotActionEnvelope<detail::PrivateMsgParams> env{
             .action = "send_private_msg",
-            .params = detail::PrivateMsgParams{.user_id = outgoing.chat_id, .message = outgoing.text},
+            .params =
+                detail::PrivateMsgParams{
+                    .user_id = detail::to_onebot_id(outgoing.chat_id),
+                    .message = outgoing.text,
+                },
             .echo = outgoing.channel_id,
         };
         auto encoded = glz::write_json(env);
@@ -63,7 +80,11 @@ std::expected<std::string, std::string> build_onebot_send_json(
 
     detail::OneBotActionEnvelope<detail::GroupMsgParams> env{
         .action = "send_group_msg",
-        .params = detail::GroupMsgParams{.group_id = outgoing.chat_id, .message = outgoing.text},
+        .params =
+            detail::GroupMsgParams{
+                .group_id = detail::to_onebot_id(outgoing.chat_id),
+                .message = outgoing.text,
+            },
         .echo = outgoing.channel_id,
     };
     auto encoded = glz::write_json(env);

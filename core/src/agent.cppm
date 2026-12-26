@@ -25,6 +25,14 @@ public:
     [[nodiscard]] virtual std::expected<InvokeReply, std::string> invoke(const InvokeContext& ctx) = 0;
 };
 
+[[nodiscard]] std::expected<InvokeReply, std::string> parse_claude_json_output(
+    std::string_view stdout_text,
+    std::string_view fallback_session_id = {});
+
+[[nodiscard]] std::expected<InvokeReply, std::string> parse_codex_jsonl_output(
+    std::string_view stdout_text,
+    std::string_view fallback_session_id = {});
+
 std::unique_ptr<Driver> make_claude_driver(noema::model::AgentConfig config);
 std::unique_ptr<Driver> make_codex_driver(noema::model::AgentConfig config);
 std::unique_ptr<Driver> make_dsh_driver(noema::model::AgentConfig config);
@@ -33,11 +41,18 @@ std::unique_ptr<Driver> make_miyu_driver(noema::model::AgentConfig config);
 class Registry {
 public:
     std::expected<void, std::string> register_from_config(const noema::model::AgentConfig& config);
+    std::expected<void, std::string> register_driver(
+        std::string id,
+        std::unique_ptr<Driver> driver,
+        noema::model::AgentConfig config = {});
+
     [[nodiscard]] Driver* find(std::string_view agent_id) const noexcept;
+    [[nodiscard]] std::optional<noema::model::AgentConfig> find_config(std::string_view agent_id) const;
     [[nodiscard]] std::vector<std::string> ids() const;
 
 private:
     std::unordered_map<std::string, std::unique_ptr<Driver>> drivers_{};
+    std::unordered_map<std::string, noema::model::AgentConfig> configs_{};
 };
 
 }  // namespace noema::agent
