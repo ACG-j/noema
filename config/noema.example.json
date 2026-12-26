@@ -46,6 +46,7 @@
       "id": "agent_dsh",
       "kind": "dsh_rpc",
       "command": "dsh",
+      "args": ["--profile", "acp"],
       "subos_name": "",
       "persona_file": "config/personas/default.SOUL.md",
       "bind_channels": [],

@@ -18,6 +18,7 @@ struct AgentConfig {
     std::string id{};
     std::string kind{"claude_cli"};
     std::string command{};
+    std::vector<std::string> args{};
     std::string subos_name{};
     std::string endpoint{};
     std::string access_token{};

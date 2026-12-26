@@ -139,7 +139,7 @@ std::expected<InvokeReply, std::string> parse_claude_json_output(
             end = nl;
         }
         if (!parsed_line) {
-            return std::unexpected("failed to parse claude JSON output: " + glz::format_error(ec, trimmed));
+            return std::unexpected("failed to parse claude JSON output: " + glz::format_error(ec));
         }
     }
 
