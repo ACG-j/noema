@@ -19,7 +19,11 @@ struct AgentConfig {
     std::string kind{"claude_cli"};
     std::string command{};
     std::string subos_name{};
+    std::string endpoint{};
+    std::string access_token{};
+    std::string self_id{};
     std::string persona_file{};
+    std::string persona_name{};
     std::vector<std::string> bind_channels{};
     bool enabled{true};
 };

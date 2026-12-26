@@ -36,6 +36,13 @@ hash    = "fnv1a:461b003c922d9a38"
 origin  = "platform"
 targets = ["aarch64-openkal", "x86_64-openkal"]
 
+[package."mcpplibs.cmdline"]
+namespace = "mcpplibs"
+version = "0.7.0"
+source  = "index+mcpplibs@0.7.0"
+hash    = "fnv1a:d6255b99c44a8b14"
+targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
+
 [package."mcpplibs.mwrap"]
 namespace = "mcpplibs"
 version = "2026.12.26.1"

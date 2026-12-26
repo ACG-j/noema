@@ -52,11 +52,24 @@
       "enabled": false
     },
     {
-      "id": "agent_miyu",
+      "id": "agent_miyu_forward",
       "kind": "miyu_forward",
-      "command": "miyu-im",
+      "command": "miyu",
       "subos_name": "",
       "persona_file": "",
+      "endpoint": "ws://127.0.0.1:8301/ws",
+      "access_token": "",
+      "self_id": "",
+      "bind_channels": [],
+      "enabled": false
+    },
+    {
+      "id": "agent_miyu_cli",
+      "kind": "miyu_cli",
+      "command": "miyu",
+      "subos_name": "",
+      "persona_file": "",
+      "persona_name": "",
       "bind_channels": [],
       "enabled": false
     }

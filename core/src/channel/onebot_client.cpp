@@ -20,34 +20,33 @@ public:
         noema::model::ChannelConfig config,
         WsEndpoint endpoint,
         MessageCallback on_message,
-        StatusCallback on_status)
+        RawFrameCallback on_raw_frame,
+        StatusCallback on_status,
+        std::vector<WsHeader> extra_headers)
         : strand_(net::make_strand(io)),
           resolver_(strand_),
           reconnect_timer_(strand_),
           config_(std::move(config)),
           endpoint_(std::move(endpoint)),
           on_message_(std::move(on_message)),
-          on_status_(std::move(on_status)) {}
+          on_raw_frame_(std::move(on_raw_frame)),
+          on_status_(std::move(on_status)),
+          extra_headers_(std::move(extra_headers)) {}
 
     [[nodiscard]] bool connected() const noexcept {
         return connected_.load(std::memory_order_acquire);
     }
 
     void start() {
-        stopped_.store(false, std::memory_order_release);
         net::post(strand_, [self = shared_from_this()] {
-            if (!self->stopped_.load(std::memory_order_acquire)) {
-                self->begin_connect();
-            }
+            self->stopped_ = false;
+            self->begin_connect();
         });
     }
 
     void enqueue_send(std::string payload) {
-        if (stopped_.load(std::memory_order_acquire)) {
-            return;
-        }
         net::post(strand_, [self = shared_from_this(), payload = std::move(payload)]() mutable {
-            if (self->stopped_.load(std::memory_order_acquire)) {
+            if (self->stopped_) {
                 return;
             }
             self->write_queue_.push_back(std::move(payload));
@@ -58,8 +57,8 @@ public:
     }
 
     void stop() {
-        stopped_.store(true, std::memory_order_release);
         net::post(strand_, [self = shared_from_this()] {
+            self->stopped_ = true;
             self->reconnect_timer_.cancel();
             self->resolver_.cancel();
             self->set_connected(false, "stopped");
@@ -115,12 +114,18 @@ private:
 
         beast::get_lowest_layer(*ws_).expires_never();
         ws_->set_option(websocket::stream_base::timeout::suggested(beast::role_type::client));
-        ws_->set_option(websocket::stream_base::decorator([token = config_.access_token](websocket::request_type& req) {
-            req.set(http::field::user_agent, "noema/0.1.0");
-            if (!token.empty()) {
-                req.set(http::field::authorization, "Bearer " + token);
-            }
-        }));
+        ws_->set_option(websocket::stream_base::decorator(
+            [token = config_.access_token, headers = extra_headers_](websocket::request_type& req) {
+                req.set(http::field::user_agent, "noema/0.1.0");
+                if (!token.empty()) {
+                    req.set(http::field::authorization, "Bearer " + token);
+                }
+                for (const auto& h : headers) {
+                    if (!h.name.empty() && !h.value.empty()) {
+                        req.set(h.name, h.value);
+                    }
+                }
+            }));
 
         std::string host_header = endpoint_.host + ":" + endpoint_.port;
         ws_->async_handshake(
@@ -160,9 +165,13 @@ private:
         }
 
         std::string raw = beast::buffers_to_string(read_buffer_.data());
-        auto parsed = parse_onebot_event(config_.id, raw);
-        if (parsed && parsed->has_value() && on_message_) {
-            on_message_(std::move(**parsed));
+        if (on_raw_frame_) {
+            on_raw_frame_(std::move(raw));
+        } else if (on_message_) {
+            auto parsed = parse_onebot_event(config_.id, raw);
+            if (parsed && parsed->has_value()) {
+                on_message_(std::move(**parsed));
+            }
         }
 
         do_read();
@@ -222,10 +231,12 @@ private:
     noema::model::ChannelConfig config_;
     WsEndpoint endpoint_;
     MessageCallback on_message_{};
+    RawFrameCallback on_raw_frame_{};
     StatusCallback on_status_{};
+    std::vector<WsHeader> extra_headers_{};
 
     std::atomic<bool> connected_{false};
-    std::atomic<bool> stopped_{false};
+    bool stopped_{false};
     bool writing_{false};
     std::int64_t backoff_ms_{500};
 };
@@ -254,7 +265,8 @@ bool OneBotClient::connected() const noexcept {
 std::expected<void, std::string> OneBotClient::start(
     boost::asio::io_context& io,
     MessageCallback on_message,
-    StatusCallback on_status) {
+    StatusCallback on_status,
+    std::vector<WsHeader> extra_headers) {
     auto ep = parse_ws_endpoint(config_.endpoint);
     if (!ep) {
         return std::unexpected(ep.error());
@@ -264,7 +276,30 @@ std::expected<void, std::string> OneBotClient::start(
     }
 
     stop();
-    session_ = std::make_shared<Session>(io, config_, std::move(*ep), std::move(on_message), std::move(on_status));
+    session_ = std::make_shared<Session>(
+        io, config_, std::move(*ep), std::move(on_message), RawFrameCallback{}, std::move(on_status),
+        std::move(extra_headers));
+    session_->start();
+    return {};
+}
+
+std::expected<void, std::string> OneBotClient::start_raw(
+    boost::asio::io_context& io,
+    RawFrameCallback on_raw_frame,
+    StatusCallback on_status,
+    std::vector<WsHeader> extra_headers) {
+    auto ep = parse_ws_endpoint(config_.endpoint);
+    if (!ep) {
+        return std::unexpected(ep.error());
+    }
+    if (ep->tls) {
+        return std::unexpected("wss:// TLS transport is not enabled yet for channel: " + config_.id);
+    }
+
+    stop();
+    session_ = std::make_shared<Session>(
+        io, config_, std::move(*ep), MessageCallback{}, std::move(on_raw_frame), std::move(on_status),
+        std::move(extra_headers));
     session_->start();
     return {};
 }

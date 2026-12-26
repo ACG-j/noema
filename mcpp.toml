@@ -35,6 +35,7 @@ kind = "bin"
 main = "apps/cli/main.cpp"
 
 [dependencies]
+mcpplibs.cmdline = "0.7.0"
 "mcpplibs.mwrap" = { version = "2026.12.26.1", features = ["glaze"] }
 "mcpplibs.mwrap.boost" = { version = "1.92.0", default-features = false, features = ["asio", "beast", "process"] }
 

@@ -18,6 +18,8 @@ std::expected<void, std::string> Registry::register_from_config(const noema::mod
         driver = make_dsh_driver(config);
     } else if (config.kind == "miyu_forward") {
         driver = make_miyu_driver(config);
+    } else if (config.kind == "miyu_cli") {
+        driver = make_miyu_cli_driver(config);
     } else {
         return std::unexpected("unsupported agent kind: " + config.kind);
     }

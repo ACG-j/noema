@@ -20,6 +20,11 @@ struct WsEndpoint {
     bool tls{false};
 };
 
+struct WsHeader {
+    std::string name{};
+    std::string value{};
+};
+
 [[nodiscard]] DialectCapabilities capabilities_for(std::string_view driver_name);
 
 [[nodiscard]] std::expected<WsEndpoint, std::string> parse_ws_endpoint(std::string_view url);
@@ -35,6 +40,7 @@ struct WsEndpoint {
 class OneBotClient {
 public:
     using MessageCallback = std::function<void(noema::model::IncomingMessage)>;
+    using RawFrameCallback = std::function<void(std::string)>;
     using StatusCallback = std::function<void(bool connected, std::string reason)>;
 
     explicit OneBotClient(noema::model::ChannelConfig config);
@@ -52,7 +58,14 @@ public:
     std::expected<void, std::string> start(
         boost::asio::io_context& io,
         MessageCallback on_message,
-        StatusCallback on_status = {});
+        StatusCallback on_status = {},
+        std::vector<WsHeader> extra_headers = {});
+
+    std::expected<void, std::string> start_raw(
+        boost::asio::io_context& io,
+        RawFrameCallback on_raw_frame,
+        StatusCallback on_status = {},
+        std::vector<WsHeader> extra_headers = {});
 
     std::expected<void, std::string> send_message(const noema::model::OutgoingMessage& outgoing);
     void send_raw(std::string payload);
