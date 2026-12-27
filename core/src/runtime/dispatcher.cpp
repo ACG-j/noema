@@ -59,6 +59,16 @@ Dispatcher::WorkerStrand Dispatcher::strand_for(std::string_view channel_id, std
     return it->second;
 }
 
+noema::model::ChannelConfig Dispatcher::channel_config_for(std::string_view channel_id) const {
+    std::scoped_lock lock{mutex_};
+    for (const auto& ch : config_.channels) {
+        if (ch.id == channel_id) {
+            return ch;
+        }
+    }
+    return noema::model::ChannelConfig{.id = std::string{channel_id}};
+}
+
 std::expected<void, std::string> Dispatcher::deliver_reply(const noema::model::OutgoingMessage& outgoing) {
     ReplySink custom_sink;
     {
@@ -77,15 +87,101 @@ std::expected<void, std::string> Dispatcher::deliver_reply(const noema::model::O
     return it->second->send_message(outgoing);
 }
 
+void Dispatcher::deliver_chunks(
+    const noema::model::IncomingMessage& message,
+    std::string_view text,
+    std::size_t max_reply_chars,
+    DispatchResult& result) {
+    auto chunks = split_reply_chunks(text, max_reply_chars);
+    for (const auto& chunk : chunks) {
+        auto sent = deliver_reply(noema::model::OutgoingMessage{
+            .channel_id = message.channel_id,
+            .chat_id = message.chat_id,
+            .chat_type = message.chat_type,
+            .text = chunk,
+        });
+        if (!sent) {
+            if (result.error.empty()) {
+                result.error = sent.error();
+            }
+            return;
+        }
+        ++result.chunk_count;
+    }
+    result.delivered = result.chunk_count > 0 && result.chunk_count == chunks.size();
+}
+
+DispatchResult Dispatcher::handle_builtin_command(
+    BuiltinCommand command,
+    const noema::model::IncomingMessage& message,
+    const noema::model::ChannelConfig& channel_cfg,
+    bool deliver) {
+    DispatchResult result{
+        .channel_id = message.channel_id,
+        .chat_id = message.chat_id,
+        .command_handled = true,
+    };
+
+    auto agent_id = router_.resolve_agent(message.channel_id);
+    if (agent_id) {
+        result.agent_id = *agent_id;
+    }
+
+    if (command == BuiltinCommand::reset_session) {
+        auto key = make_chat_key(message.channel_id, message.chat_id);
+        bool existed = router_.delete_session_by_key(key);
+        result.reply_text = existed
+                                ? ("Session reset for " + key + ".")
+                                : ("No active session for " + key + " (already clean).");
+    } else if (command == BuiltinCommand::status) {
+        auto session_id = router_.find_session(message.channel_id, message.chat_id);
+        if (session_id) {
+            result.session_id = *session_id;
+        }
+
+        bool connected = false;
+        {
+            std::scoped_lock lock{mutex_};
+            if (auto it = channels_.find(message.channel_id); it != channels_.end() && it->second) {
+                connected = it->second->connected();
+            }
+        }
+
+        std::string agent_desc = "unbound";
+        if (agent_id) {
+            agent_desc = *agent_id;
+            if (auto cfg = registry_.find_config(*agent_id); cfg && !cfg->kind.empty()) {
+                agent_desc += " (" + cfg->kind + ")";
+            }
+        }
+
+        result.reply_text = "[noema status]\n"
+                            "channel: " + message.channel_id + (connected ? " (connected)" : " (offline)") + "\n"
+                            "agent: " + agent_desc + "\n"
+                            "session: " + session_id.value_or("none");
+    }
+
+    if (deliver && !result.reply_text.empty()) {
+        deliver_chunks(message, result.reply_text, channel_cfg.max_reply_chars, result);
+    }
+    return result;
+}
+
 DispatchResult Dispatcher::process_sync(const noema::model::IncomingMessage& message, bool deliver) {
     DispatchResult result{
         .channel_id = message.channel_id,
         .chat_id = message.chat_id,
     };
 
-    if (options_.require_mention_in_group && message.chat_type == "group" && !message.mentioned_self) {
+    auto channel_cfg = channel_config_for(message.channel_id);
+    auto decision = evaluate_inbound_policy(message, channel_cfg, options_.require_mention_in_group);
+    if (!decision.allowed) {
         result.skipped = true;
         return result;
+    }
+
+    if (decision.command != BuiltinCommand::none) {
+        return handle_builtin_command(decision.command, message, channel_cfg, deliver);
     }
 
     auto agent_id = router_.resolve_agent(message.channel_id);
@@ -99,6 +195,11 @@ DispatchResult Dispatcher::process_sync(const noema::model::IncomingMessage& mes
     auto driver = registry_.find_shared(*agent_id);
     if (!driver) {
         result.error = "agent driver not registered: " + *agent_id;
+        if (deliver && channel_cfg.reply_on_error) {
+            auto notice = format_error_reply(channel_cfg.error_reply_prefix, result.error);
+            result.reply_text = notice;
+            deliver_chunks(message, notice, channel_cfg.max_reply_chars, result);
+        }
         return result;
     }
 
@@ -112,16 +213,24 @@ DispatchResult Dispatcher::process_sync(const noema::model::IncomingMessage& mes
         }
     }
 
+    auto normalized_msg = message;
+    normalized_msg.text = std::move(decision.normalized_text);
+
     auto existing_session = router_.find_session(message.channel_id, message.chat_id);
     noema::agent::InvokeContext ctx{
         .session_id = existing_session.value_or(std::string{}),
         .system_prompt = std::move(system_prompt),
-        .message = message,
+        .message = std::move(normalized_msg),
     };
 
     auto reply = driver->invoke(ctx);
     if (!reply) {
         result.error = reply.error();
+        if (deliver && channel_cfg.reply_on_error) {
+            auto notice = format_error_reply(channel_cfg.error_reply_prefix, result.error);
+            result.reply_text = notice;
+            deliver_chunks(message, notice, channel_cfg.max_reply_chars, result);
+        }
         return result;
     }
 
@@ -135,17 +244,7 @@ DispatchResult Dispatcher::process_sync(const noema::model::IncomingMessage& mes
     result.reply_text = reply->text;
 
     if (deliver && !reply->text.empty()) {
-        auto sent = deliver_reply(noema::model::OutgoingMessage{
-            .channel_id = message.channel_id,
-            .chat_id = message.chat_id,
-            .chat_type = message.chat_type,
-            .text = reply->text,
-        });
-        if (!sent) {
-            result.error = sent.error();
-        } else {
-            result.delivered = true;
-        }
+        deliver_chunks(message, reply->text, channel_cfg.max_reply_chars, result);
     }
 
     return result;

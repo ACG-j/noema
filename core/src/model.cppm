@@ -12,6 +12,13 @@ struct ChannelConfig {
     std::string endpoint{};
     std::string access_token{};
     bool enabled{true};
+    bool require_mention_in_group{false};
+    std::vector<std::string> allow_groups{};
+    std::vector<std::string> allow_users{};
+    std::vector<std::string> trigger_prefixes{};
+    std::size_t max_reply_chars{2000};
+    bool reply_on_error{true};
+    std::string error_reply_prefix{"[noema] "};
 };
 
 struct AgentConfig {

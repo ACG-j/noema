@@ -9,6 +9,33 @@ import mcpplibs.mwrap.boost.asio;
 
 export namespace noema::runtime {
 
+enum class BuiltinCommand {
+    none,
+    reset_session,
+    status,
+};
+
+struct PolicyDecision {
+    bool allowed{false};
+    BuiltinCommand command{BuiltinCommand::none};
+    std::string normalized_text{};
+    std::string skip_reason{};
+};
+
+[[nodiscard]] PolicyDecision evaluate_inbound_policy(
+    const noema::model::IncomingMessage& message,
+    const noema::model::ChannelConfig& channel,
+    bool global_require_mention = false);
+
+[[nodiscard]] std::vector<std::string> split_reply_chunks(
+    std::string_view text,
+    std::size_t max_chars);
+
+[[nodiscard]] std::string format_error_reply(
+    std::string_view prefix,
+    std::string_view raw_error,
+    std::size_t max_chars = 240);
+
 struct DispatchOptions {
     std::size_t worker_threads{2};
     bool require_mention_in_group{false};
@@ -23,6 +50,8 @@ struct DispatchResult {
     std::string error{};
     bool skipped{false};
     bool delivered{false};
+    bool command_handled{false};
+    std::size_t chunk_count{0};
 };
 
 class Dispatcher {
@@ -69,7 +98,18 @@ private:
     };
 
     WorkerStrand strand_for(std::string_view channel_id, std::string_view chat_id);
+    [[nodiscard]] noema::model::ChannelConfig channel_config_for(std::string_view channel_id) const;
     std::expected<void, std::string> deliver_reply(const noema::model::OutgoingMessage& outgoing);
+    void deliver_chunks(
+        const noema::model::IncomingMessage& message,
+        std::string_view text,
+        std::size_t max_reply_chars,
+        DispatchResult& result);
+    DispatchResult handle_builtin_command(
+        BuiltinCommand command,
+        const noema::model::IncomingMessage& message,
+        const noema::model::ChannelConfig& channel_cfg,
+        bool deliver);
     [[nodiscard]] std::optional<noema::model::AgentConfig> resolve_miyu_forward_agent_for(
         const noema::model::AppConfig& cfg,
         std::string_view channel_id) const;

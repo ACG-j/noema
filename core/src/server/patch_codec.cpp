@@ -29,6 +29,16 @@ bool apply_bool(const glz::generic::object_t& obj, std::string_view key, bool& t
     return true;
 }
 
+bool apply_size(const glz::generic::object_t& obj, std::string_view key, std::size_t& target) {
+    const auto* val = field_ptr(obj, key);
+    if (!val) return true;
+    if (!val->is_number()) return false;
+    double raw = val->get_number();
+    if (raw < 0.0) return false;
+    target = static_cast<std::size_t>(std::llround(raw));
+    return true;
+}
+
 bool apply_string_vec(const glz::generic::object_t& obj, std::string_view key, std::vector<std::string>& target) {
     const auto* val = field_ptr(obj, key);
     if (!val) return true;
@@ -64,7 +74,14 @@ std::expected<noema::model::ChannelConfig, std::string> patch_channel_json(
         !apply_string(obj, "subos_name", out.subos_name) ||
         !apply_string(obj, "endpoint", out.endpoint) ||
         !apply_string(obj, "access_token", out.access_token) ||
-        !apply_bool(obj, "enabled", out.enabled)) {
+        !apply_bool(obj, "enabled", out.enabled) ||
+        !apply_bool(obj, "require_mention_in_group", out.require_mention_in_group) ||
+        !apply_string_vec(obj, "allow_groups", out.allow_groups) ||
+        !apply_string_vec(obj, "allow_users", out.allow_users) ||
+        !apply_string_vec(obj, "trigger_prefixes", out.trigger_prefixes) ||
+        !apply_size(obj, "max_reply_chars", out.max_reply_chars) ||
+        !apply_bool(obj, "reply_on_error", out.reply_on_error) ||
+        !apply_string(obj, "error_reply_prefix", out.error_reply_prefix)) {
         return std::unexpected("invalid field type in channel patch");
     }
     return out;

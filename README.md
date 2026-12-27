@@ -15,7 +15,7 @@
   - **CLI 驱动（`claude_cli` / `codex_cli` / `miyu_cli`）**：自动解析 Claude JSON、Codex JSONL 与 `miyu ask --format json` 输出，提取回复文本与真实 `session_id` / `thread_id` / `session` 实现多轮上下文续接，并支持人设注入与 `xlings subos exec` 沙箱化执行。
   - **常驻 ACP JSON-RPC 驱动（`dsh_rpc`）**：基于 `noema.process::ChildProcess` 常驻双向 stdio 管道启动 `dsh --profile acp`，支持 `initialize` / `session/new` / `session/resume` / `session/prompt`、流式聚合 `agent_message_chunk`、自动应答 `session/request_permission` 与断线拉起恢复。
   - **Miyu 透明桥接（`miyu_forward`）**：对接 `miyu im` 反向 WebSocket 服务，在 QQ 协议端与 `miyu im` 之间双向无损透传原始 OneBot v11 帧（自动注入 `Authorization: Bearer`、`X-Client-Role: Universal`、`X-Self-ID` 握手头）。
-- **异步消息调度闭环（`noema.runtime`）**：内置工作线程池并按 `(channel_id, chat_id)` 分配独立 `strand`，保证同一会话严格有序、不同会话并发执行，不阻塞 WebSocket 心跳、透明转发桥与 REST 控制面。
+- **异步消息调度闭环与防炸群护栏（`noema.runtime`）**：内置工作线程池并按 `(channel_id, chat_id)` 分配独立 `strand`，保证同一会话严格有序、不同会话并发执行；支持按通道配置群/用户白名单（`allow_groups` / `allow_users`）、`@bot` 要求（`require_mention_in_group`）、触发前缀（`trigger_prefixes`）、聊天内 `/new` 与 `/status` 指令、UTF-8 安全的长回复段落自动分段（`max_reply_chars`）及可控的异常回传（`reply_on_error`）。
 - **模块化 CLI（`mcpplibs.cmdline`）**：采用纯 C++23/26 模块库 `mcpplibs.cmdline@0.7.0`，提供紧凑版式帮助输出、类型校验选项与子命令分发，同时原生兼容 Linux 与 OpenKAL 双架构构建。
 - **轻量级 SubOS 沙箱隔离**：无需 Docker/Podman，通过项目级 `xlings.toml`、`xlings.qq-deepsuki.toml`、`xlings.qq-napcat.toml` 声明隔离环境与端口探测，降低本地部署复杂度。
 - **纯现代 C++26 模块化工程与 OpenKAL 双架构分发**：全仓 `import std;`、零传统头文件依赖，基于 `mcpplibs.mwrap`（Glaze）与 `mcpplibs.mwrap.boost`（Asio / Beast / Process v2），原生支持交叉编译并合并打包为 **`x86_64-openkal` + `aarch64-openkal` 双架构通用 `.okb` 包**。
@@ -105,7 +105,8 @@ noema/
     ├── runtime_test.cpp          # OneBot/Claude/Codex 解析、会话续接与回环 WS + 异步 HTTP 端到端测试
     ├── miyu_cmdline_test.cpp     # Miyu CLI 解析、透明双向 WS 桥接回环 E2E 与 cmdline 解析/lint 隔离测试
     ├── dsh_process_test.cpp      # ChildProcess 双向管道与 dsh ACP JSON-RPC 2.0 隔离测试
-    └── control_persistence_test.cpp # 配置原子落盘、sessions.json 持久化、通道热重载与本地 dispatch 隔离测试
+    ├── control_persistence_test.cpp # 配置原子落盘、sessions.json 持久化、通道热重载与本地 dispatch 隔离测试
+    └── chat_guardrails_test.cpp  # 群/用户白名单、触发前缀、/new /status、UTF-8 长消息分段与错误回传隔离测试
 ```
 
 ---
@@ -124,7 +125,7 @@ noema/
 # 编译核心库 noema_core 与 CLI 可执行文件 noema
 mcpp build
 
-# 运行全量模块化单元测试（5 个测试程序共 17 cases，全部严格隔离运行）
+# 运行全量模块化单元测试（6 个测试程序共 20 cases，全部严格隔离运行）
 mcpp test
 ```
 
@@ -271,9 +272,10 @@ okrun target/dist/noema-0.1.0.okb status -c config/noema.example.json
 - [x] OneBot v11 `Boost.Beast` 异步 WebSocket 长连接、断线重连、事件解析与消息调度闭环
 - [x] Claude CLI JSON / Codex CLI JSONL / Miyu CLI JSON 输出解析与真实会话 ID 续接
 - [x] Miyu 透明双向 OneBot v11 WebSocket 转发桥（`miyu_forward`）与 `mcpplibs.cmdline` CLI 框架重构
-- [x] `mcpplibs.mtest` 全量隔离单测（17 cases，含回环 WS、常驻 ACP 与热重载/持久化 E2E）与 OpenKAL 双架构（`x86_64` + `aarch64`）合并 `.okb` 打包验证
+- [x] `mcpplibs.mtest` 全量隔离单测（20 cases，含回环 WS、常驻 ACP、热重载/持久化与聊天护栏 E2E）与 OpenKAL 双架构（`x86_64` + `aarch64`）合并 `.okb` 打包验证
 - [x] `dsh` 常驻 stdio JSON-RPC 2.0（ACP v1）传输与常驻双向管道子进程封装（`ChildProcess`）
 - [x] 配置原子持久化、`sessions.json` 会话持久化、控制面与运行时热联动及 `/api/v1/messages/dispatch` 本地调试接口
+- [x] 真实 IM 聊天护栏：按通道群/用户白名单、触发前缀、`@bot` 过滤、聊天内 `/new` 与 `/status` 指令、UTF-8 长回复分段及可控错误回传
 - [ ] `WS /api/v1/events` 实时日志流与前端人设/通道在线编辑面板
 - [ ] 本地 SQLite 会话历史归档（可选增强）
 - [ ] 更多消息通道接入（Telegram / Discord / Matrix）与 HuxerUI 原生桌面客户端（`apps/gui`）

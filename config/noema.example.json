@@ -11,7 +11,14 @@
       "subos_name": "qq-deepsuki",
       "endpoint": "ws://127.0.0.1:3001",
       "access_token": "",
-      "enabled": true
+      "enabled": true,
+      "require_mention_in_group": true,
+      "allow_groups": [],
+      "allow_users": [],
+      "trigger_prefixes": [],
+      "max_reply_chars": 2000,
+      "reply_on_error": true,
+      "error_reply_prefix": "[noema] "
     },
     {
       "id": "qq_napcat",
