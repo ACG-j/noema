@@ -1,0 +1,233 @@
+module noema.server;
+
+import std;
+import noema.model;
+import noema.router;
+
+namespace noema::server {
+
+namespace {
+
+int hex_value(char c) noexcept {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+std::string percent_decode(std::string_view input) {
+    std::string out;
+    out.reserve(input.size());
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        if (input[i] == '%' && i + 2 < input.size()) {
+            int hi = hex_value(input[i + 1]);
+            int lo = hex_value(input[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(input[i]);
+    }
+    return out;
+}
+
+std::unordered_map<std::string, std::string> parse_query_params(std::string_view query) {
+    std::unordered_map<std::string, std::string> params;
+    while (!query.empty()) {
+        auto amp = query.find('&');
+        auto pair = amp == std::string_view::npos ? query : query.substr(0, amp);
+        if (!pair.empty()) {
+            auto eq = pair.find('=');
+            if (eq == std::string_view::npos) {
+                params[percent_decode(pair)] = {};
+            } else {
+                params[percent_decode(pair.substr(0, eq))] = percent_decode(pair.substr(eq + 1));
+            }
+        }
+        if (amp == std::string_view::npos) break;
+        query.remove_prefix(amp + 1);
+    }
+    return params;
+}
+
+std::uint64_t parse_u64_or(std::string_view text, std::uint64_t fallback) noexcept {
+    if (text.empty()) return fallback;
+    std::uint64_t val = 0;
+    auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), val);
+    return (ec == std::errc{} && ptr == text.data() + text.size()) ? val : fallback;
+}
+
+std::string json_escape_local(std::string_view text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (char c : text) {
+        switch (c) {
+            case '"': out.append("\\\""); break;
+            case '\\': out.append("\\\\"); break;
+            case '\n': out.append("\\n"); break;
+            case '\r': out.append("\\r"); break;
+            case '\t': out.append("\\t"); break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
+HttpResponseData json_ok(unsigned int status, std::string body) {
+    return HttpResponseData{
+        .status = status,
+        .content_type = "application/json; charset=utf-8",
+        .body = std::move(body),
+    };
+}
+
+HttpResponseData json_err(unsigned int status, std::string_view code, std::string_view message = {}) {
+    std::string body = R"({"error":")" + json_escape_local(code) + "\"";
+    if (!message.empty()) {
+        body += R"(,"message":")" + json_escape_local(message) + "\"";
+    }
+    body += "}";
+    return json_ok(status, std::move(body));
+}
+
+}  // namespace
+
+LogBuffer::LogBuffer(std::size_t capacity) : capacity_(std::max<std::size_t>(1, capacity)) {}
+
+std::uint64_t LogBuffer::push(std::string level, std::string source, std::string message) {
+    auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::system_clock::now().time_since_epoch())
+                      .count();
+    std::scoped_lock lock{mutex_};
+    std::uint64_t seq = next_seq_++;
+    if (entries_.size() >= capacity_) {
+        entries_.pop_front();
+    }
+    entries_.push_back(noema::model::LogEntry{
+        .seq = seq,
+        .timestamp_ms = now_ms,
+        .level = level.empty() ? std::string{"info"} : std::move(level),
+        .source = source.empty() ? std::string{"noema"} : std::move(source),
+        .message = std::move(message),
+    });
+    return seq;
+}
+
+std::vector<noema::model::LogEntry> LogBuffer::list(
+    std::uint64_t after_seq,
+    std::size_t limit,
+    std::string_view level) const {
+    std::scoped_lock lock{mutex_};
+    std::vector<noema::model::LogEntry> matched;
+    matched.reserve(entries_.size());
+    for (const auto& item : entries_) {
+        if (item.seq <= after_seq) continue;
+        if (!level.empty() && level != "all" && item.level != level) continue;
+        matched.push_back(item);
+    }
+    if (limit > 0 && matched.size() > limit) {
+        auto drop = static_cast<std::ptrdiff_t>(matched.size() - limit);
+        matched.erase(matched.begin(), matched.begin() + drop);
+    }
+    return matched;
+}
+
+void LogBuffer::clear() {
+    std::scoped_lock lock{mutex_};
+    entries_.clear();
+}
+
+std::size_t LogBuffer::size() const noexcept {
+    std::scoped_lock lock{mutex_};
+    return entries_.size();
+}
+
+void ControlServer::log(std::string level, std::string source, std::string message) {
+    (void)logs_.push(std::move(level), std::move(source), std::move(message));
+}
+
+HttpResponseData ControlServer::handle_sessions(const HttpRequestData& request, const RouteMatch& match) {
+    const auto& segs = match.segments;  // ["api", "v1", "sessions", ...]
+    if (segs.size() == 3) {
+        if (request.method == "GET") {
+            auto encoded = noema::model::to_json(router_.list_sessions());
+            return encoded ? json_ok(200, std::move(*encoded)) : json_err(500, "serialize_failed");
+        }
+        return json_err(405, "method_not_allowed");
+    }
+    if (segs.size() == 4) {
+        if (request.method == "DELETE") {
+            auto key = percent_decode(segs[3]);
+            if (router_.delete_session_by_key(key)) {
+                log("info", "control", "session reset: " + key);
+                return json_ok(204, {});
+            }
+            return json_err(404, "session_not_found");
+        }
+        return json_err(405, "method_not_allowed");
+    }
+    return json_err(404, "not_found");
+}
+
+HttpResponseData ControlServer::handle_logs(const HttpRequestData& request, const RouteMatch& match) {
+    if (match.segments.size() != 3) {
+        return json_err(404, "not_found");
+    }
+    if (request.method == "GET") {
+        auto params = parse_query_params(match.query);
+        std::uint64_t after = 0;
+        std::size_t limit = 100;
+        std::string level;
+        if (auto it = params.find("after"); it != params.end()) {
+            after = parse_u64_or(it->second, 0);
+        }
+        if (auto it = params.find("limit"); it != params.end()) {
+            limit = static_cast<std::size_t>(std::min<std::uint64_t>(parse_u64_or(it->second, 100), 500));
+        }
+        if (auto it = params.find("level"); it != params.end()) {
+            level = it->second;
+        }
+        auto encoded = noema::model::to_json(logs_.list(after, limit, level));
+        return encoded ? json_ok(200, std::move(*encoded)) : json_err(500, "serialize_failed");
+    }
+    if (request.method == "DELETE") {
+        logs_.clear();
+        return json_ok(204, {});
+    }
+    return json_err(405, "method_not_allowed");
+}
+
+HttpResponseData ControlServer::handle_messages_dispatch(const HttpRequestData& request) {
+    if (request.method != "POST") {
+        return json_err(405, "method_not_allowed");
+    }
+    auto parsed = noema::model::parse_dispatch_request_json(request.body);
+    if (!parsed || parsed->channel_id.empty() || parsed->text.empty()) {
+        return json_err(400, "invalid_dispatch_payload", "channel_id and text are required");
+    }
+
+    std::function<noema::model::DispatchResponse(const noema::model::DispatchRequest&)> fn;
+    {
+        std::scoped_lock lock{mutex_};
+        fn = hooks_.on_dispatch;
+    }
+    if (!fn) {
+        return json_err(503, "runtime_not_attached");
+    }
+
+    auto reply = fn(*parsed);
+    if (!reply.error.empty()) {
+        log("error", "dispatch", reply.channel_id + ":" + reply.chat_id + " -> " + reply.error);
+    } else if (reply.skipped) {
+        log("warn", "dispatch", "skipped " + reply.channel_id + ":" + reply.chat_id);
+    } else {
+        log("info", "dispatch", reply.channel_id + ":" + reply.chat_id + " via " +
+            (reply.agent_id.empty() ? std::string{"builtin"} : reply.agent_id));
+    }
+    auto encoded = noema::model::to_json(reply);
+    return encoded ? json_ok(200, std::move(*encoded)) : json_err(500, "serialize_failed");
+}
+
+}  // namespace noema::server

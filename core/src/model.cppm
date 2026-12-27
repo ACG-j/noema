@@ -114,6 +114,14 @@ struct DispatchResponse {
     std::string error{};
 };
 
+struct LogEntry {
+    std::uint64_t seq{0};
+    std::int64_t timestamp_ms{0};
+    std::string level{"info"};
+    std::string source{"noema"};
+    std::string message{};
+};
+
 struct StatusSnapshot {
     std::string service{"noema"};
     std::string version{"0.1.0"};
@@ -159,6 +167,7 @@ std::expected<PersonaDocument, std::string> parse_persona_json(std::string_view 
 std::expected<std::string, std::string> to_json(const std::vector<ChannelRuntimeState>& states);
 std::expected<DispatchRequest, std::string> parse_dispatch_request_json(std::string_view json_text);
 std::expected<std::string, std::string> to_json(const DispatchResponse& response);
+std::expected<std::string, std::string> to_json(const std::vector<LogEntry>& entries);
 
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const IncomingMessage& msg);

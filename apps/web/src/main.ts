@@ -1,106 +1,198 @@
 import "./style.css";
-import { noemaApi, type AgentConfig, type ChannelConfig, type StatusSnapshot } from "./api";
+import {
+  noemaApi,
+  type AgentConfig,
+  type ChannelConfig,
+  type ChannelRuntimeState,
+  type LogEntry,
+  type SessionView,
+  type StatusSnapshot,
+} from "./api";
+import { bindChannelsPanel, renderChannelsPanel, type ChannelsPanelState } from "./panels/channels_panel";
+import { bindAgentsPanel, renderAgentsPanel, type AgentsPanelState } from "./panels/agents_panel";
+import {
+  bindOpsPanel,
+  renderDispatchAndSessionsPanel,
+  renderLogsPanel,
+  type OpsPanelState,
+} from "./panels/ops_panel";
+import { errorMessage, escapeHtml } from "./ui_helpers";
+
+type TabId = "channels" | "agents" | "ops" | "logs";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+let activeTab: TabId = "channels";
+let statusData: StatusSnapshot | null = null;
+let channelsData: ChannelConfig[] = [];
+let agentsData: AgentConfig[] = [];
+let sessionsData: SessionView[] = [];
+let logsData: LogEntry[] = [];
+let connError: string | null = null;
+let banner: { kind: "ok" | "err"; text: string } | null = null;
+
+const channelsState: ChannelsPanelState = { editingId: null, showCreate: false };
+const agentsState: AgentsPanelState = {
+  showCreate: false,
+  personaAgentId: null,
+  personaPath: "",
+  personaContent: "",
+  personaLoading: false,
+};
+const opsState: OpsPanelState = {
+  dispatchChannelId: "",
+  dispatchChatId: "debug_chat",
+  dispatchChatType: "private",
+  dispatchMentioned: true,
+  dispatchDeliver: false,
+  dispatchInput: "",
+  dispatchBusy: false,
+  chatHistory: [],
+  logLevel: "all",
+  logAutoRefresh: true,
+};
+
+function setBanner(kind: "ok" | "err", text: string): void {
+  banner = { kind, text };
+  render();
 }
 
-function render(
-  status: StatusSnapshot | null,
-  channels: ChannelConfig[],
-  agents: AgentConfig[],
-  error: string | null
-): void {
-  const healthBadge = error
-    ? `<span class="badge err">未连接后端</span>`
-    : `<span class="badge ok">已连接 v${escapeHtml(status?.version ?? "0.1.0")}</span>`;
-
-  const channelsHtml = channels
-    .map(
-      (c) => `
-      <div class="item">
-        <div>
-          <strong>${escapeHtml(c.id)}</strong>
-          <div class="muted">${escapeHtml(c.protocol)} · ${escapeHtml(c.driver)} · subos: ${escapeHtml(c.subos_name || "none")}</div>
-        </div>
-        <span class="badge ${c.enabled ? "ok" : ""}">${c.enabled ? "启用" : "停用"}</span>
-      </div>`
-    )
-    .join("");
-
-  const agentsHtml = agents
-    .map(
-      (a) => `
-      <div class="item">
-        <div>
-          <strong>${escapeHtml(a.id)}</strong>
-          <div class="muted">${escapeHtml(a.kind)} · 绑定: ${escapeHtml(a.bind_channels.join(", ") || "未绑定")}</div>
-        </div>
-        <span class="badge ${a.enabled ? "ok" : ""}">${a.enabled ? "启用" : "停用"}</span>
-      </div>`
-    )
-    .join("");
-
-  root.innerHTML = `
-    <main class="shell">
-      <header>
-        <div>
-          <h1 style="margin:0;font-size:1.45rem;">Noema 控制台</h1>
-          <div class="muted">C++26 Core + RESTful /api/v1 + xlings SubOS</div>
-        </div>
-        <div style="display:flex;align-items:center;gap:0.75rem;">
-          ${healthBadge}
-          <button id="refresh-btn" type="button">刷新状态</button>
-        </div>
-      </header>
-
-      ${error ? `<section class="card" style="margin-bottom:1rem;border-color:#7f1d1d;"><strong>连接错误：</strong>${escapeHtml(error)}</section>` : ""}
-
-      <section class="grid">
-        <div class="card">
-          <h2>运行概览</h2>
-          <div class="item"><span>监听地址</span><span>${escapeHtml(status ? `${status.listen_host}:${status.listen_port}` : "-")}</span></div>
-          <div class="item"><span>消息通道</span><span>${status?.channel_count ?? 0}</span></div>
-          <div class="item"><span>已配置 Agent</span><span>${status?.agent_count ?? 0}</span></div>
-          <div class="item"><span>活跃会话</span><span>${status?.active_sessions ?? 0}</span></div>
-        </div>
-
-        <div class="card">
-          <h2>消息通道 (Channels / SubOS)</h2>
-          ${channelsHtml || `<div class="muted">暂无配置</div>`}
-        </div>
-
-        <div class="card">
-          <h2>Agent 驱动</h2>
-          ${agentsHtml || `<div class="muted">暂无配置</div>`}
-        </div>
-      </section>
-    </main>
-  `;
-
-  root.querySelector<HTMLButtonElement>("#refresh-btn")?.addEventListener("click", () => {
-    void loadDashboard();
-  });
-}
-
-async function loadDashboard(): Promise<void> {
+async function refreshLogs(): Promise<void> {
   try {
-    const [, status, channels, agents] = await Promise.all([
+    logsData = await noemaApi.logs(0, 200, opsState.logLevel);
+    render();
+  } catch (err) {
+    setBanner("err", errorMessage(err));
+  }
+}
+
+async function refreshAll(): Promise<void> {
+  try {
+    const [, status, channels, agents, sessions, logs] = await Promise.all([
       noemaApi.health(),
       noemaApi.status(),
       noemaApi.channels(),
       noemaApi.agents(),
+      noemaApi.sessions(),
+      noemaApi.logs(0, 200, opsState.logLevel),
     ]);
-    render(status, channels, agents, null);
+    statusData = status;
+    channelsData = channels;
+    agentsData = agents;
+    sessionsData = sessions;
+    logsData = logs;
+    connError = null;
   } catch (err) {
-    render(null, [], [], err instanceof Error ? err.message : String(err));
+    connError = errorMessage(err);
+  }
+  render();
+}
+
+function render(): void {
+  const runtimeMap = new Map<string, ChannelRuntimeState>();
+  for (const rt of statusData?.channel_states ?? []) {
+    runtimeMap.set(rt.id, rt);
+  }
+
+  const healthBadge = connError
+    ? `<span class="badge err">未连接后端</span>`
+    : `<span class="badge ok">已连接 v${escapeHtml(statusData?.version ?? "0.1.0")}</span>`;
+
+  const tabs: Array<{ id: TabId; label: string }> = [
+    { id: "channels", label: `通道 (${channelsData.length})` },
+    { id: "agents", label: `Agent 与人设 (${agentsData.length})` },
+    { id: "ops", label: `测试对话与会话 (${sessionsData.length})` },
+    { id: "logs", label: `实时日志 (${logsData.length})` },
+  ];
+
+  let bodyHtml = "";
+  if (activeTab === "channels") {
+    bodyHtml = renderChannelsPanel(channelsData, runtimeMap, channelsState);
+  } else if (activeTab === "agents") {
+    bodyHtml = renderAgentsPanel(agentsData, channelsData, agentsState);
+  } else if (activeTab === "ops") {
+    bodyHtml = renderDispatchAndSessionsPanel(channelsData, sessionsData, opsState);
+  } else {
+    bodyHtml = renderLogsPanel(logsData, opsState);
+  }
+
+  root.innerHTML = `
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <h1 class="title">Noema 控制台</h1>
+          <div class="muted">C++26 Named Modules · RESTful /api/v1 · 实时热重载控制面</div>
+        </div>
+        <div class="row-actions">
+          ${healthBadge}
+          <button id="refresh-btn" type="button" class="btn-ghost">刷新</button>
+        </div>
+      </header>
+
+      ${connError ? `<div class="banner err"><strong>后端连接失败：</strong>${escapeHtml(connError)}</div>` : ""}
+      ${banner ? `<div class="banner ${banner.kind}"><span>${escapeHtml(banner.text)}</span><button type="button" class="btn-ghost btn-sm" id="banner-close">×</button></div>` : ""}
+
+      <section class="metrics">
+        <div class="metric"><span class="muted">监听地址</span><strong class="mono">${escapeHtml(statusData ? `${statusData.listen_host}:${statusData.listen_port}` : "-")}</strong></div>
+        <div class="metric"><span class="muted">在线 / 通道数</span><strong>${statusData?.connected_channels ?? 0} / ${statusData?.channel_count ?? 0}</strong></div>
+        <div class="metric"><span class="muted">启用 Agent</span><strong>${statusData?.enabled_agents.length ?? 0} / ${statusData?.agent_count ?? 0}</strong></div>
+        <div class="metric"><span class="muted">转发桥 / 会话</span><strong>${statusData?.forward_bridges ?? 0} / ${statusData?.active_sessions ?? 0}</strong></div>
+      </section>
+
+      <nav class="tabs">
+        ${tabs
+          .map(
+            (t) => `<button type="button" class="tab ${activeTab === t.id ? "active" : ""}" data-tab="${t.id}">${escapeHtml(t.label)}</button>`
+          )
+          .join("")}
+      </nav>
+
+      <div id="panel-host">${bodyHtml}</div>
+    </main>
+  `;
+
+  root.querySelector<HTMLButtonElement>("#refresh-btn")?.addEventListener("click", () => void refreshAll());
+  root.querySelector<HTMLButtonElement>("#banner-close")?.addEventListener("click", () => {
+    banner = null;
+    render();
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeTab = btn.dataset.tab as TabId;
+      render();
+    });
+  });
+
+  const host = root.querySelector<HTMLDivElement>("#panel-host")!;
+  const onMutated = async (notice: string) => {
+    banner = { kind: "ok", text: notice };
+    await refreshAll();
+  };
+  const onError = (msg: string) => setBanner("err", msg);
+
+  if (activeTab === "channels") {
+    bindChannelsPanel(host, channelsState, { onMutated, onError, onRerender: render });
+  } else if (activeTab === "agents") {
+    bindAgentsPanel(host, agentsState, { onMutated, onError, onRerender: render });
+  } else {
+    bindOpsPanel(host, opsState, { onMutated, onRefreshLogs: refreshLogs, onError, onRerender: render });
   }
 }
 
-void loadDashboard();
+window.setInterval(() => {
+  if (document.hidden) return;
+  if (activeTab === "logs" && opsState.logAutoRefresh) {
+    void refreshLogs();
+  } else if (activeTab === "channels" && !channelsState.showCreate && !channelsState.editingId) {
+    void noemaApi
+      .status()
+      .then((s) => {
+        statusData = s;
+        connError = null;
+        render();
+      })
+      .catch(() => {});
+  }
+}, 3000);
+
+void refreshAll();

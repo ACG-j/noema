@@ -106,7 +106,8 @@ noema/
     ├── miyu_cmdline_test.cpp     # Miyu CLI 解析、透明双向 WS 桥接回环 E2E 与 cmdline 解析/lint 隔离测试
     ├── dsh_process_test.cpp      # ChildProcess 双向管道与 dsh ACP JSON-RPC 2.0 隔离测试
     ├── control_persistence_test.cpp # 配置原子落盘、sessions.json 持久化、通道热重载与本地 dispatch 隔离测试
-    └── chat_guardrails_test.cpp  # 群/用户白名单、触发前缀、/new /status、UTF-8 长消息分段与错误回传隔离测试
+    ├── chat_guardrails_test.cpp  # 群/用户白名单、触发前缀、/new /status、UTF-8 长消息分段与错误回传隔离测试
+    └── logs_api_test.cpp         # 环形日志缓冲、GET/DELETE /api/v1/logs 与 URL 编码会话删除隔离测试
 ```
 
 ---
@@ -125,7 +126,7 @@ noema/
 # 编译核心库 noema_core 与 CLI 可执行文件 noema
 mcpp build
 
-# 运行全量模块化单元测试（6 个测试程序共 20 cases，全部严格隔离运行）
+# 运行全量模块化单元测试（7 个测试程序共 22 cases，全部严格隔离运行）
 mcpp test
 ```
 
@@ -261,6 +262,7 @@ okrun target/dist/noema-0.1.0.okb status -c config/noema.example.json
 | `GET` | `/api/v1/sessions` | 列出当前活跃会话映射（自动持久化至 `sessions.json`） |
 | `DELETE` | `/api/v1/sessions/{key}` | 清除 / 重置指定会话上下文并同步持久化 |
 | `POST` | `/api/v1/messages/dispatch` | 本地调试分发入口（默认 `deliver=false`，无需真实 QQ 即可实测整条路由与 Agent 链路） |
+| `GET` / `DELETE` | `/api/v1/logs` | 查询有界内存环形运行日志（支持 `?after=&limit=&level=`） / 清空内存日志缓冲 |
 | `GET` | `/api/v1/subos` | 查询 `xlings subos list --json` 沙箱状态 |
 
 ---
@@ -272,12 +274,12 @@ okrun target/dist/noema-0.1.0.okb status -c config/noema.example.json
 - [x] OneBot v11 `Boost.Beast` 异步 WebSocket 长连接、断线重连、事件解析与消息调度闭环
 - [x] Claude CLI JSON / Codex CLI JSONL / Miyu CLI JSON 输出解析与真实会话 ID 续接
 - [x] Miyu 透明双向 OneBot v11 WebSocket 转发桥（`miyu_forward`）与 `mcpplibs.cmdline` CLI 框架重构
-- [x] `mcpplibs.mtest` 全量隔离单测（20 cases，含回环 WS、常驻 ACP、热重载/持久化与聊天护栏 E2E）与 OpenKAL 双架构（`x86_64` + `aarch64`）合并 `.okb` 打包验证
+- [x] `mcpplibs.mtest` 全量隔离单测（22 cases，含回环 WS、常驻 ACP、热重载/持久化、聊天护栏与日志接口）与 OpenKAL 双架构（`x86_64` + `aarch64`）合并 `.okb` 打包验证
 - [x] `dsh` 常驻 stdio JSON-RPC 2.0（ACP v1）传输与常驻双向管道子进程封装（`ChildProcess`）
 - [x] 配置原子持久化、`sessions.json` 会话持久化、控制面与运行时热联动及 `/api/v1/messages/dispatch` 本地调试接口
 - [x] 真实 IM 聊天护栏：按通道群/用户白名单、触发前缀、`@bot` 过滤、聊天内 `/new` 与 `/status` 指令、UTF-8 长回复分段及可控错误回传
-- [ ] `WS /api/v1/events` 实时日志流与前端人设/通道在线编辑面板
-- [ ] 本地 SQLite 会话历史归档（可选增强）
+- [x] 后端有界内存环形日志（`GET/DELETE /api/v1/logs`）与全功能 Web 控制台（通道增删改与实时在线灯、Agent 启停/绑定、`SOUL.md` 在线编辑、会话重置、实时日志与内置 `dispatch` 测试对话窗）
+- [ ] `WS /api/v1/events` WebSocket 事件推送与本地 SQLite 会话历史归档（可选增强）
 - [ ] 更多消息通道接入（Telegram / Discord / Matrix）与 HuxerUI 原生桌面客户端（`apps/gui`）
 
 ---

@@ -158,26 +158,32 @@ int cmd_serve(const ParsedArgs& parsed) {
         },
     };
 
-    dispatcher.set_on_complete([](noema::runtime::DispatchResult res) {
+    noema::server::ControlServer server{*cfg, router};
+    if (cfg_path.filename() != "noema.example.json") {
+        server.set_config_path(cfg_path);
+    }
+
+    dispatcher.set_on_complete([&server](noema::runtime::DispatchResult res) {
         if (!res.error.empty()) {
             std::println(std::cerr, "[noema] dispatch error ({}:{}): {}", res.channel_id, res.chat_id, res.error);
+            server.log("error", "dispatcher", res.channel_id + ":" + res.chat_id + " -> " + res.error);
         } else if (!res.skipped) {
-            std::println("[noema] replied ({}:{} via {})", res.channel_id, res.chat_id, res.agent_id);
+            std::string via = res.command_handled ? "builtin" : res.agent_id;
+            std::println("[noema] replied ({}:{} via {})", res.channel_id, res.chat_id, via);
+            server.log("info", "dispatcher", "replied " + res.channel_id + ":" + res.chat_id + " via " + via);
         }
     });
 
-    auto started_channels = dispatcher.start_channels(io, [](bool connected, std::string reason) {
+    auto started_channels = dispatcher.start_channels(io, [&server](bool connected, std::string reason) {
         std::println("[noema] channel {}: {}", connected ? "online" : "offline", reason);
+        server.log(connected ? "info" : "warn", "channel",
+                   std::string{connected ? "online: " : "offline: "} + reason);
     });
     if (!started_channels) {
         std::println(std::cerr, "error: {}", started_channels.error());
         return 1;
     }
 
-    noema::server::ControlServer server{*cfg, router};
-    if (cfg_path.filename() != "noema.example.json") {
-        server.set_config_path(cfg_path);
-    }
     server.set_runtime_hooks(wire_runtime_hooks(dispatcher, registry));
 
     auto port = server.start_async(io);
@@ -187,6 +193,10 @@ int cmd_serve(const ParsedArgs& parsed) {
         return 1;
     }
 
+    server.log("info", "server",
+               "listening on " + cfg->listen_host + ":" + std::to_string(*port) +
+                   " (" + std::to_string(*started_channels) + " channel(s), " +
+                   std::to_string(dispatcher.forward_bridge_count()) + " forward bridge(s))");
     std::println("[noema] RESTful control plane listening on {}:{} ({} channel(s), {} forward bridge(s))",
                  cfg->listen_host, *port, *started_channels, dispatcher.forward_bridge_count());
 

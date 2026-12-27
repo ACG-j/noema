@@ -172,6 +172,10 @@ std::expected<std::string, std::string> to_json(const DispatchResponse& response
     return encode_pretty(response);
 }
 
+std::expected<std::string, std::string> to_json(const std::vector<LogEntry>& entries) {
+    return encode_pretty(entries);
+}
+
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot) {
     return encode_pretty(snapshot);
 }

@@ -103,8 +103,10 @@ HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, 
             auto prev = config_;
             config_.channels.push_back(*parsed);
             if (auto committed = commit_config_locked(prev); !committed) {
+                log("error", "control", "create channel '" + parsed->id + "' failed: " + committed.error());
                 return error_response(400, "channel_apply_failed", committed.error());
             }
+            log("info", "control", "channel created: " + parsed->id);
             return from_json_expected(noema::model::to_json(*parsed), 201);
         }
         return error_response(405, "method_not_allowed");
@@ -134,8 +136,10 @@ HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, 
             auto prev = config_;
             *it = *updated;
             if (auto committed = commit_config_locked(prev); !committed) {
+                log("error", "control", "update channel '" + id + "' failed: " + committed.error());
                 return error_response(400, "channel_apply_failed", committed.error());
             }
+            log("info", "control", "channel updated: " + id + (updated->enabled ? " (enabled)" : " (disabled)"));
             return from_json_expected(noema::model::to_json(*updated));
         }
         if (request.method == "DELETE") {
@@ -147,6 +151,7 @@ HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, 
             if (auto committed = commit_config_locked(prev); !committed) {
                 return error_response(500, "channel_delete_failed", committed.error());
             }
+            log("info", "control", "channel deleted: " + id);
             return json_response(204, {});
         }
         return error_response(405, "method_not_allowed");
@@ -181,6 +186,7 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
                 if (hooks_.on_agent_removed) hooks_.on_agent_removed(parsed->id);
                 return error_response(400, "agent_apply_failed", committed.error());
             }
+            log("info", "control", "agent created: " + parsed->id + " (" + parsed->kind + ")");
             return from_json_expected(noema::model::to_json(*parsed), 201);
         }
         return error_response(405, "method_not_allowed");
@@ -220,6 +226,7 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
                 if (hooks_.on_agent_upserted) (void)hooks_.on_agent_upserted(prev_agent);
                 return error_response(400, "agent_apply_failed", committed.error());
             }
+            log("info", "control", "agent updated: " + id + (updated->enabled ? " (enabled)" : " (disabled)"));
             return from_json_expected(noema::model::to_json(*updated));
         }
         if (request.method == "DELETE") {
@@ -233,6 +240,7 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
                 if (hooks_.on_agent_upserted) (void)hooks_.on_agent_upserted(prev_agent);
                 return error_response(500, "agent_delete_failed", committed.error());
             }
+            log("info", "control", "agent deleted: " + id);
             return json_response(204, {});
         }
         return error_response(405, "method_not_allowed");
@@ -266,6 +274,7 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
                 if (hooks_.on_agent_upserted) (void)hooks_.on_agent_upserted(*it);
                 (void)commit_config_locked(prev);
             }
+            log("info", "control", "persona saved for agent: " + id);
             return from_json_expected(noema::model::to_json(noema::model::PersonaDocument{
                 .agent_id = id,
                 .path = path.string(),
@@ -276,46 +285,6 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
     }
 
     return error_response(404, "not_found");
-}
-
-HttpResponseData ControlServer::handle_sessions(const HttpRequestData& request, const RouteMatch& match) {
-    const auto& segs = match.segments;  // ["api", "v1", "sessions", ...]
-    if (segs.size() == 3) {
-        if (request.method == "GET") {
-            return from_json_expected(noema::model::to_json(router_.list_sessions()));
-        }
-        return error_response(405, "method_not_allowed");
-    }
-    if (segs.size() == 4) {
-        if (request.method == "DELETE") {
-            return router_.delete_session_by_key(segs[3]) ? json_response(204, {})
-                                                          : error_response(404, "session_not_found");
-        }
-        return error_response(405, "method_not_allowed");
-    }
-    return error_response(404, "not_found");
-}
-
-HttpResponseData ControlServer::handle_messages_dispatch(const HttpRequestData& request) {
-    if (request.method != "POST") {
-        return error_response(405, "method_not_allowed");
-    }
-    auto parsed = noema::model::parse_dispatch_request_json(request.body);
-    if (!parsed || parsed->channel_id.empty() || parsed->text.empty()) {
-        return error_response(400, "invalid_dispatch_payload", "channel_id and text are required");
-    }
-
-    std::function<noema::model::DispatchResponse(const noema::model::DispatchRequest&)> fn;
-    {
-        std::scoped_lock lock{mutex_};
-        fn = hooks_.on_dispatch;
-    }
-    if (!fn) {
-        return error_response(503, "runtime_not_attached");
-    }
-
-    auto reply = fn(*parsed);
-    return from_json_expected(noema::model::to_json(reply), 200);
 }
 
 HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, const RouteMatch& match) {
@@ -356,6 +325,9 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
         auto raw = mgr.list_raw_json();
         if (!raw) return error_response(503, "xlings_unavailable");
         return json_response(200, std::move(*raw));
+    }
+    if (resource == "logs") {
+        return handle_logs(request, match);
     }
     if (resource == "messages" && segs.size() == 4 && segs[3] == "dispatch") {
         return handle_messages_dispatch(request);

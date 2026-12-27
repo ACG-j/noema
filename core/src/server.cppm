@@ -24,6 +24,26 @@ struct RouteMatch {
     std::string query{};
 };
 
+class LogBuffer {
+public:
+    explicit LogBuffer(std::size_t capacity = 500);
+
+    std::uint64_t push(std::string level, std::string source, std::string message);
+    [[nodiscard]] std::vector<noema::model::LogEntry> list(
+        std::uint64_t after_seq = 0,
+        std::size_t limit = 100,
+        std::string_view level = {}) const;
+    void clear();
+    [[nodiscard]] std::size_t size() const noexcept;
+    [[nodiscard]] std::size_t capacity() const noexcept { return capacity_; }
+
+private:
+    mutable std::mutex mutex_{};
+    std::size_t capacity_;
+    std::uint64_t next_seq_{1};
+    std::deque<noema::model::LogEntry> entries_{};
+};
+
 struct RuntimeHooks {
     std::function<std::vector<noema::model::ChannelRuntimeState>()> channel_states{};
     std::function<std::size_t()> connected_channels{};
@@ -51,6 +71,10 @@ public:
     void set_config_path(std::filesystem::path path);
     void set_runtime_hooks(RuntimeHooks hooks);
 
+    void log(std::string level, std::string source, std::string message);
+    [[nodiscard]] LogBuffer& log_buffer() noexcept { return logs_; }
+    [[nodiscard]] const LogBuffer& log_buffer() const noexcept { return logs_; }
+
     [[nodiscard]] noema::model::StatusSnapshot snapshot() const;
     [[nodiscard]] HttpResponseData handle_http_request(const HttpRequestData& request);
 
@@ -71,6 +95,7 @@ private:
     HttpResponseData handle_channels(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_agents(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_sessions(const HttpRequestData& request, const RouteMatch& match);
+    HttpResponseData handle_logs(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_messages_dispatch(const HttpRequestData& request);
 
     mutable std::mutex mutex_{};
@@ -78,6 +103,7 @@ private:
     noema::router::Router& router_;
     std::filesystem::path config_path_{};
     RuntimeHooks hooks_{};
+    LogBuffer logs_{500};
     std::shared_ptr<Listener> listener_{};
 };
 
