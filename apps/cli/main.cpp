@@ -200,12 +200,19 @@ int cmd_serve(const ParsedArgs& parsed) {
     std::println("[noema] RESTful control plane listening on {}:{} ({} channel(s), {} forward bridge(s))",
                  cfg->listen_host, *port, *started_channels, dispatcher.forward_bridge_count());
 
-    boost::asio::signal_set signals{io, kSigInt, kSigTerm};
-    signals.async_wait([&](const boost::system::error_code&, int) {
-        std::println("[noema] shutting down...");
-        server.stop();
-        dispatcher.stop_channels();
-    });
+    boost::asio::signal_set signals{io};
+    boost::system::error_code sig_ec;
+    signals.add(kSigInt, sig_ec);
+    if (!sig_ec) {
+        signals.add(kSigTerm, sig_ec);
+    }
+    if (!sig_ec) {
+        signals.async_wait([&](const boost::system::error_code&, int) {
+            std::println("[noema] shutting down...");
+            server.stop();
+            dispatcher.stop_channels();
+        });
+    }
 
     io.run();
     dispatcher.stop();
