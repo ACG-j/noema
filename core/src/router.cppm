@@ -14,6 +14,9 @@ public:
 
     void rebuild_bindings(const noema::model::AppConfig& config);
 
+    std::expected<void, std::string> attach_sessions_file(std::filesystem::path path);
+    [[nodiscard]] std::expected<void, std::string> persist_sessions() const;
+
     [[nodiscard]] std::optional<std::string> resolve_agent(std::string_view channel_id) const;
     [[nodiscard]] std::vector<noema::model::BindingView> list_bindings() const;
 
@@ -27,7 +30,10 @@ public:
     [[nodiscard]] std::size_t session_count() const noexcept;
 
 private:
+    [[nodiscard]] std::vector<noema::model::SessionView> list_sessions_locked() const;
+
     mutable std::mutex mutex_{};
+    std::filesystem::path sessions_file_{};
     std::unordered_map<std::string, std::string> channel_to_agent_{};
     std::unordered_map<std::string, std::string> sessions_{};
     std::uint64_t next_session_seq_{1};

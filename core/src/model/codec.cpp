@@ -7,6 +7,8 @@ namespace noema::model {
 
 namespace {
 
+std::atomic<std::uint64_t> g_atomic_write_seq{1};
+
 template <class T>
 std::expected<std::string, std::string> encode_pretty(const T& value) {
     auto out = glz::write<glz::opts{.prettify = true}>(value);
@@ -21,12 +23,56 @@ std::expected<T, std::string> decode_json(std::string_view json_text) {
     T obj{};
     auto ec = glz::read_json(obj, json_text);
     if (ec) {
-        return std::unexpected(glz::format_error(ec, json_text));
+        return std::unexpected(glz::format_error(ec));
     }
     return obj;
 }
 
 }  // namespace
+
+std::expected<void, std::string> write_file_atomic(const std::filesystem::path& path, std::string_view content) {
+    if (path.empty()) {
+        return std::unexpected("atomic write path is empty");
+    }
+
+    if (path.has_parent_path()) {
+        std::error_code dir_ec;
+        std::filesystem::create_directories(path.parent_path(), dir_ec);
+        if (dir_ec) {
+            return std::unexpected("failed to create parent directory for " + path.string() + ": " + dir_ec.message());
+        }
+    }
+
+    auto seq = g_atomic_write_seq.fetch_add(1, std::memory_order_relaxed);
+    auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::filesystem::path tmp_path = path;
+    tmp_path += ".tmp." + std::to_string(ticks) + "." + std::to_string(seq);
+
+    {
+        std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
+        if (!ofs) {
+            return std::unexpected("failed to open temp file for atomic write: " + tmp_path.string());
+        }
+        ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
+        ofs.flush();
+        if (!ofs.good()) {
+            ofs.close();
+            std::error_code rm_ec;
+            std::filesystem::remove(tmp_path, rm_ec);
+            return std::unexpected("failed to flush temp file for atomic write: " + tmp_path.string());
+        }
+    }
+
+    std::error_code rename_ec;
+    std::filesystem::rename(tmp_path, path, rename_ec);
+    if (rename_ec) {
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp_path, rm_ec);
+        return std::unexpected("failed to atomically rename temp file to " + path.string() + ": " +
+                               rename_ec.message());
+    }
+    return {};
+}
 
 std::expected<std::string, std::string> to_json(const AppConfig& config) {
     return encode_pretty(config);
@@ -50,16 +96,28 @@ std::expected<void, std::string> save_config_file(const std::filesystem::path& p
     if (!encoded) {
         return std::unexpected(encoded.error());
     }
-    if (path.has_parent_path()) {
-        std::error_code ec;
-        std::filesystem::create_directories(path.parent_path(), ec);
+    encoded->push_back('\n');
+    return write_file_atomic(path, *encoded);
+}
+
+std::expected<std::vector<SessionView>, std::string> load_sessions_file(const std::filesystem::path& path) {
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) {
+        return std::unexpected("failed to open sessions file: " + path.string());
     }
-    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
-    if (!ofs) {
-        return std::unexpected("failed to write config file: " + path.string());
+    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    return decode_json<std::vector<SessionView>>(content);
+}
+
+std::expected<void, std::string> save_sessions_file(
+    const std::filesystem::path& path,
+    const std::vector<SessionView>& sessions) {
+    auto encoded = to_json(sessions);
+    if (!encoded) {
+        return std::unexpected(encoded.error());
     }
-    ofs << *encoded << '\n';
-    return {};
+    encoded->push_back('\n');
+    return write_file_atomic(path, *encoded);
 }
 
 std::expected<std::string, std::string> to_json(const ChannelConfig& channel) {
@@ -82,6 +140,10 @@ std::expected<std::string, std::string> to_json(const std::vector<AgentConfig>& 
     return encode_pretty(agents);
 }
 
+std::expected<AgentConfig, std::string> parse_agent_json(std::string_view json_text) {
+    return decode_json<AgentConfig>(json_text);
+}
+
 std::expected<std::string, std::string> to_json(const std::vector<BindingView>& bindings) {
     return encode_pretty(bindings);
 }
@@ -96,6 +158,18 @@ std::expected<std::string, std::string> to_json(const PersonaDocument& doc) {
 
 std::expected<PersonaDocument, std::string> parse_persona_json(std::string_view json_text) {
     return decode_json<PersonaDocument>(json_text);
+}
+
+std::expected<std::string, std::string> to_json(const std::vector<ChannelRuntimeState>& states) {
+    return encode_pretty(states);
+}
+
+std::expected<DispatchRequest, std::string> parse_dispatch_request_json(std::string_view json_text) {
+    return decode_json<DispatchRequest>(json_text);
+}
+
+std::expected<std::string, std::string> to_json(const DispatchResponse& response) {
+    return encode_pretty(response);
 }
 
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot) {

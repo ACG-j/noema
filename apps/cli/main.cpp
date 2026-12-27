@@ -23,6 +23,59 @@ std::filesystem::path resolve_config_path(const ParsedArgs& parsed) {
     return "config/noema.example.json";
 }
 
+std::filesystem::path resolve_sessions_path(const std::filesystem::path& cfg_path, const noema::model::AppConfig& cfg) {
+    if (!cfg.sessions_file.empty()) {
+        return std::filesystem::path{cfg.sessions_file};
+    }
+    if (cfg_path.filename() == "noema.example.json") {
+        return {};
+    }
+    return cfg_path.parent_path() / "sessions.json";
+}
+
+noema::server::RuntimeHooks wire_runtime_hooks(
+    noema::runtime::Dispatcher& dispatcher,
+    noema::agent::Registry& registry) {
+    return noema::server::RuntimeHooks{
+        .channel_states = [&dispatcher] { return dispatcher.channel_states(); },
+        .connected_channels = [&dispatcher] { return dispatcher.connected_channel_count(); },
+        .forward_bridges = [&dispatcher] { return dispatcher.forward_bridge_count(); },
+        .on_config_changed = [&dispatcher](const noema::model::AppConfig& next_cfg) {
+            return dispatcher.apply_config(next_cfg);
+        },
+        .on_agent_upserted = [&registry](const noema::model::AgentConfig& ag) {
+            return registry.sync_agent(ag);
+        },
+        .on_agent_removed = [&registry](std::string_view id) {
+            (void)registry.remove(id);
+        },
+        .on_dispatch = [&dispatcher](const noema::model::DispatchRequest& req) {
+            auto res = dispatcher.process_sync(
+                noema::model::IncomingMessage{
+                    .channel_id = req.channel_id,
+                    .chat_id = req.chat_id,
+                    .chat_type = req.chat_type,
+                    .sender_id = req.sender_id,
+                    .sender_name = req.sender_name,
+                    .text = req.text,
+                    .mentioned_self = req.mentioned_self,
+                },
+                req.deliver);
+            return noema::model::DispatchResponse{
+                .ok = res.error.empty() && !res.skipped,
+                .skipped = res.skipped,
+                .delivered = res.delivered,
+                .channel_id = std::move(res.channel_id),
+                .chat_id = std::move(res.chat_id),
+                .agent_id = std::move(res.agent_id),
+                .session_id = std::move(res.session_id),
+                .reply_text = std::move(res.reply_text),
+                .error = std::move(res.error),
+            };
+        },
+    };
+}
+
 int cmd_version(const ParsedArgs&) {
     std::println("{} {} (pid={})", noema::kName, noema::kVersion, noema::process::current_pid());
     return 0;
@@ -79,6 +132,13 @@ int cmd_serve(const ParsedArgs& parsed) {
     bool require_mention = parsed.is_flag_set("require-mention");
 
     noema::router::Router router{*cfg};
+    if (auto sessions_path = resolve_sessions_path(cfg_path, *cfg); !sessions_path.empty()) {
+        if (auto attached = router.attach_sessions_file(sessions_path); !attached) {
+            std::println(std::cerr, "[noema] warning: sessions load failed ({}): {}",
+                         sessions_path.string(), attached.error());
+        }
+    }
+
     noema::agent::Registry registry;
     for (const auto& agent_cfg : cfg->agents) {
         if (!agent_cfg.enabled) continue;
@@ -115,6 +175,11 @@ int cmd_serve(const ParsedArgs& parsed) {
     }
 
     noema::server::ControlServer server{*cfg, router};
+    if (cfg_path.filename() != "noema.example.json") {
+        server.set_config_path(cfg_path);
+    }
+    server.set_runtime_hooks(wire_runtime_hooks(dispatcher, registry));
+
     auto port = server.start_async(io);
     if (!port) {
         std::println(std::cerr, "error: {}", port.error());

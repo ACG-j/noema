@@ -24,6 +24,9 @@ compile_commands = "target/compile_commands.json"
 [target.'cfg(linux)'.build]
 dialect_cxxflags = ["-pthread"]
 
+[target.'cfg(os = "openkal")'.build]
+dialect_cxxflags = ["-D_XOPEN_SOURCE=700"]
+
 [lib]
 path = "core/src/noema.cppm"
 

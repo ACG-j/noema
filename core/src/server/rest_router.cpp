@@ -5,9 +5,37 @@ import noema.model;
 import noema.router;
 import noema.subos;
 
+namespace noema::server::detail {
+
+std::expected<noema::model::ChannelConfig, std::string> patch_channel_json(
+    const noema::model::ChannelConfig& base,
+    std::string_view patch_json);
+
+std::expected<noema::model::AgentConfig, std::string> patch_agent_json(
+    const noema::model::AgentConfig& base,
+    std::string_view patch_json);
+
+}  // namespace noema::server::detail
+
 namespace noema::server {
 
 namespace {
+
+std::string json_escape(std::string_view text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (char c : text) {
+        switch (c) {
+            case '"': out.append("\\\""); break;
+            case '\\': out.append("\\\\"); break;
+            case '\n': out.append("\\n"); break;
+            case '\r': out.append("\\r"); break;
+            case '\t': out.append("\\t"); break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
 
 HttpResponseData json_response(unsigned int status, std::string body) {
     return HttpResponseData{
@@ -18,9 +46,9 @@ HttpResponseData json_response(unsigned int status, std::string body) {
 }
 
 HttpResponseData error_response(unsigned int status, std::string_view code, std::string_view message = {}) {
-    std::string body = R"({"error":")" + std::string{code} + "\"";
+    std::string body = R"({"error":")" + json_escape(code) + "\"";
     if (!message.empty()) {
-        body += R"(,"message":")" + std::string{message} + "\"";
+        body += R"(,"message":")" + json_escape(message) + "\"";
     }
     body += "}";
     return json_response(status, std::move(body));
@@ -35,6 +63,28 @@ HttpResponseData from_json_expected(std::expected<std::string, std::string> enco
 
 }  // namespace
 
+std::expected<void, std::string> ControlServer::commit_config_locked(const noema::model::AppConfig& prev_config) {
+    router_.rebuild_bindings(config_);
+    if (hooks_.on_config_changed) {
+        if (auto applied = hooks_.on_config_changed(config_); !applied) {
+            config_ = prev_config;
+            router_.rebuild_bindings(config_);
+            return std::unexpected(applied.error());
+        }
+    }
+    if (!config_path_.empty()) {
+        if (auto saved = noema::model::save_config_file(config_path_, config_); !saved) {
+            config_ = prev_config;
+            router_.rebuild_bindings(config_);
+            if (hooks_.on_config_changed) {
+                (void)hooks_.on_config_changed(config_);
+            }
+            return std::unexpected(saved.error());
+        }
+    }
+    return {};
+}
+
 HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, const RouteMatch& match) {
     std::scoped_lock lock{mutex_};
     const auto& segs = match.segments;  // ["api", "v1", "channels", ...]
@@ -47,12 +97,14 @@ HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, 
             if (!parsed || parsed->id.empty()) {
                 return error_response(400, "invalid_channel_payload");
             }
-            auto exists = std::ranges::any_of(config_.channels, [&](const auto& c) { return c.id == parsed->id; });
-            if (exists) {
+            if (std::ranges::any_of(config_.channels, [&](const auto& c) { return c.id == parsed->id; })) {
                 return error_response(409, "channel_already_exists");
             }
+            auto prev = config_;
             config_.channels.push_back(*parsed);
-            router_.rebuild_bindings(config_);
+            if (auto committed = commit_config_locked(prev); !committed) {
+                return error_response(400, "channel_apply_failed", committed.error());
+            }
             return from_json_expected(noema::model::to_json(*parsed), 201);
         }
         return error_response(405, "method_not_allowed");
@@ -67,12 +119,34 @@ HttpResponseData ControlServer::handle_channels(const HttpRequestData& request, 
         if (request.method == "GET") {
             return from_json_expected(noema::model::to_json(*it));
         }
+        if (request.method == "PUT" || request.method == "PATCH") {
+            std::expected<noema::model::ChannelConfig, std::string> updated =
+                request.method == "PATCH" ? detail::patch_channel_json(*it, request.body)
+                                          : noema::model::parse_channel_json(request.body);
+            if (!updated) {
+                return error_response(400, "invalid_channel_payload", updated.error());
+            }
+            if (updated->id.empty()) {
+                updated->id = id;
+            } else if (updated->id != id) {
+                return error_response(400, "channel_id_mismatch");
+            }
+            auto prev = config_;
+            *it = *updated;
+            if (auto committed = commit_config_locked(prev); !committed) {
+                return error_response(400, "channel_apply_failed", committed.error());
+            }
+            return from_json_expected(noema::model::to_json(*updated));
+        }
         if (request.method == "DELETE") {
+            auto prev = config_;
             config_.channels.erase(it);
             for (auto& agent : config_.agents) {
                 std::erase(agent.bind_channels, id);
             }
-            router_.rebuild_bindings(config_);
+            if (auto committed = commit_config_locked(prev); !committed) {
+                return error_response(500, "channel_delete_failed", committed.error());
+            }
             return json_response(204, {});
         }
         return error_response(405, "method_not_allowed");
@@ -88,6 +162,27 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
         if (request.method == "GET") {
             return from_json_expected(noema::model::to_json(config_.agents));
         }
+        if (request.method == "POST") {
+            auto parsed = noema::model::parse_agent_json(request.body);
+            if (!parsed || parsed->id.empty()) {
+                return error_response(400, "invalid_agent_payload");
+            }
+            if (std::ranges::any_of(config_.agents, [&](const auto& a) { return a.id == parsed->id; })) {
+                return error_response(409, "agent_already_exists");
+            }
+            auto prev = config_;
+            if (hooks_.on_agent_upserted) {
+                if (auto synced = hooks_.on_agent_upserted(*parsed); !synced) {
+                    return error_response(400, "invalid_agent_driver", synced.error());
+                }
+            }
+            config_.agents.push_back(*parsed);
+            if (auto committed = commit_config_locked(prev); !committed) {
+                if (hooks_.on_agent_removed) hooks_.on_agent_removed(parsed->id);
+                return error_response(400, "agent_apply_failed", committed.error());
+            }
+            return from_json_expected(noema::model::to_json(*parsed), 201);
+        }
         return error_response(405, "method_not_allowed");
     }
 
@@ -100,6 +195,45 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
     if (segs.size() == 4) {
         if (request.method == "GET") {
             return from_json_expected(noema::model::to_json(*it));
+        }
+        if (request.method == "PUT" || request.method == "PATCH") {
+            std::expected<noema::model::AgentConfig, std::string> updated =
+                request.method == "PATCH" ? detail::patch_agent_json(*it, request.body)
+                                          : noema::model::parse_agent_json(request.body);
+            if (!updated) {
+                return error_response(400, "invalid_agent_payload", updated.error());
+            }
+            if (updated->id.empty()) {
+                updated->id = id;
+            } else if (updated->id != id) {
+                return error_response(400, "agent_id_mismatch");
+            }
+            auto prev = config_;
+            auto prev_agent = *it;
+            if (hooks_.on_agent_upserted) {
+                if (auto synced = hooks_.on_agent_upserted(*updated); !synced) {
+                    return error_response(400, "invalid_agent_driver", synced.error());
+                }
+            }
+            *it = *updated;
+            if (auto committed = commit_config_locked(prev); !committed) {
+                if (hooks_.on_agent_upserted) (void)hooks_.on_agent_upserted(prev_agent);
+                return error_response(400, "agent_apply_failed", committed.error());
+            }
+            return from_json_expected(noema::model::to_json(*updated));
+        }
+        if (request.method == "DELETE") {
+            auto prev = config_;
+            auto prev_agent = *it;
+            config_.agents.erase(it);
+            if (hooks_.on_agent_removed) {
+                hooks_.on_agent_removed(id);
+            }
+            if (auto committed = commit_config_locked(prev); !committed) {
+                if (hooks_.on_agent_upserted) (void)hooks_.on_agent_upserted(prev_agent);
+                return error_response(500, "agent_delete_failed", committed.error());
+            }
+            return json_response(204, {});
         }
         return error_response(405, "method_not_allowed");
     }
@@ -124,9 +258,14 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
             std::string new_content = parsed ? parsed->content : request.body;
             auto saved = noema::router::save_persona_file(path, new_content);
             if (!saved) {
-                return error_response(500, "persona_save_failed");
+                return error_response(500, "persona_save_failed", saved.error());
             }
-            it->persona_file = path.string();
+            if (it->persona_file != path.string()) {
+                auto prev = config_;
+                it->persona_file = path.string();
+                if (hooks_.on_agent_upserted) (void)hooks_.on_agent_upserted(*it);
+                (void)commit_config_locked(prev);
+            }
             return from_json_expected(noema::model::to_json(noema::model::PersonaDocument{
                 .agent_id = id,
                 .path = path.string(),
@@ -157,6 +296,28 @@ HttpResponseData ControlServer::handle_sessions(const HttpRequestData& request, 
     return error_response(404, "not_found");
 }
 
+HttpResponseData ControlServer::handle_messages_dispatch(const HttpRequestData& request) {
+    if (request.method != "POST") {
+        return error_response(405, "method_not_allowed");
+    }
+    auto parsed = noema::model::parse_dispatch_request_json(request.body);
+    if (!parsed || parsed->channel_id.empty() || parsed->text.empty()) {
+        return error_response(400, "invalid_dispatch_payload", "channel_id and text are required");
+    }
+
+    std::function<noema::model::DispatchResponse(const noema::model::DispatchRequest&)> fn;
+    {
+        std::scoped_lock lock{mutex_};
+        fn = hooks_.on_dispatch;
+    }
+    if (!fn) {
+        return error_response(503, "runtime_not_attached");
+    }
+
+    auto reply = fn(*parsed);
+    return from_json_expected(noema::model::to_json(reply), 200);
+}
+
 HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, const RouteMatch& match) {
     if (request.method == "OPTIONS") {
         return json_response(204, {});
@@ -176,6 +337,10 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
         if (request.method != "GET") return error_response(405, "method_not_allowed");
         return from_json_expected(noema::model::to_json(snapshot()));
     }
+    if (resource == "runtime" && segs.size() == 4 && segs[3] == "channels") {
+        if (request.method != "GET") return error_response(405, "method_not_allowed");
+        return from_json_expected(noema::model::to_json(snapshot().channel_states));
+    }
     if (resource == "config" && segs.size() == 3) {
         if (request.method != "GET") return error_response(405, "method_not_allowed");
         std::scoped_lock lock{mutex_};
@@ -191,6 +356,9 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
         auto raw = mgr.list_raw_json();
         if (!raw) return error_response(503, "xlings_unavailable");
         return json_response(200, std::move(*raw));
+    }
+    if (resource == "messages" && segs.size() == 4 && segs[3] == "dispatch") {
+        return handle_messages_dispatch(request);
     }
     if (resource == "channels") {
         return handle_channels(request, match);

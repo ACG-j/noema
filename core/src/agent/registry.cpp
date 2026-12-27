@@ -39,17 +39,62 @@ std::expected<void, std::string> Registry::register_driver(
     if (config.id.empty()) {
         config.id = id;
     }
-    drivers_[id] = std::move(driver);
+    std::shared_ptr<Driver> shared{std::move(driver)};
+    std::scoped_lock lock{mutex_};
+    drivers_[id] = std::move(shared);
     configs_[std::move(id)] = std::move(config);
     return {};
 }
 
+std::expected<void, std::string> Registry::sync_agent(const noema::model::AgentConfig& config) {
+    if (config.id.empty()) {
+        return std::unexpected("agent config id is empty");
+    }
+    if (!config.enabled) {
+        (void)remove(config.id);
+        return {};
+    }
+    {
+        std::scoped_lock lock{mutex_};
+        auto drv_it = drivers_.find(config.id);
+        auto cfg_it = configs_.find(config.id);
+        if (drv_it != drivers_.end() && cfg_it != configs_.end()) {
+            const auto& prev = cfg_it->second;
+            bool same_driver_spec = prev.kind == config.kind && prev.command == config.command &&
+                                    prev.args == config.args && prev.subos_name == config.subos_name &&
+                                    prev.endpoint == config.endpoint && prev.access_token == config.access_token &&
+                                    prev.self_id == config.self_id && prev.persona_name == config.persona_name;
+            if (same_driver_spec) {
+                cfg_it->second = config;
+                return {};
+            }
+        }
+    }
+    return register_from_config(config);
+}
+
+bool Registry::remove(std::string_view agent_id) {
+    std::scoped_lock lock{mutex_};
+    std::string key{agent_id};
+    bool removed = drivers_.erase(key) > 0;
+    configs_.erase(key);
+    return removed;
+}
+
 Driver* Registry::find(std::string_view agent_id) const noexcept {
+    std::scoped_lock lock{mutex_};
     auto it = drivers_.find(std::string{agent_id});
     return it == drivers_.end() ? nullptr : it->second.get();
 }
 
+std::shared_ptr<Driver> Registry::find_shared(std::string_view agent_id) const {
+    std::scoped_lock lock{mutex_};
+    auto it = drivers_.find(std::string{agent_id});
+    return it == drivers_.end() ? nullptr : it->second;
+}
+
 std::optional<noema::model::AgentConfig> Registry::find_config(std::string_view agent_id) const {
+    std::scoped_lock lock{mutex_};
     auto it = configs_.find(std::string{agent_id});
     if (it == configs_.end()) {
         return std::nullopt;
@@ -58,6 +103,7 @@ std::optional<noema::model::AgentConfig> Registry::find_config(std::string_view 
 }
 
 std::vector<std::string> Registry::ids() const {
+    std::scoped_lock lock{mutex_};
     std::vector<std::string> out;
     out.reserve(drivers_.size());
     for (const auto& [id, _] : drivers_) {

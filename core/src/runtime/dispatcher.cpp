@@ -49,142 +49,6 @@ void Dispatcher::set_on_complete(CompletionCallback cb) {
     on_complete_ = std::move(cb);
 }
 
-std::optional<noema::model::AgentConfig> Dispatcher::resolve_miyu_forward_agent(
-    std::string_view channel_id) const {
-    auto agent_id = router_.resolve_agent(channel_id);
-    if (!agent_id) {
-        return std::nullopt;
-    }
-    if (auto cfg = registry_.find_config(*agent_id); cfg && cfg->enabled && cfg->kind == "miyu_forward") {
-        return cfg;
-    }
-    for (const auto& ag : config_.agents) {
-        if (ag.enabled && ag.id == *agent_id && ag.kind == "miyu_forward") {
-            return ag;
-        }
-    }
-    return std::nullopt;
-}
-
-std::expected<std::size_t, std::string> Dispatcher::start_channels(
-    net::io_context& io,
-    noema::channel::OneBotClient::StatusCallback on_status) {
-    stop_channels();
-
-    std::size_t started = 0;
-    for (const auto& ch : config_.channels) {
-        if (!ch.enabled || ch.protocol != "onebot_v11") {
-            continue;
-        }
-
-        if (auto forward_agent = resolve_miyu_forward_agent(ch.id)) {
-            if (forward_agent->endpoint.empty()) {
-                stop_channels();
-                return std::unexpected("miyu_forward agent '" + forward_agent->id + "' has empty endpoint");
-            }
-
-            noema::model::ChannelConfig upstream_cfg{
-                .id = ch.id + "->" + forward_agent->id,
-                .protocol = "onebot_v11",
-                .driver = "miyu_im",
-                .subos_name = forward_agent->subos_name,
-                .endpoint = forward_agent->endpoint,
-                .access_token = forward_agent->access_token,
-                .enabled = true,
-            };
-
-            std::vector<noema::channel::WsHeader> upstream_headers{
-                noema::channel::WsHeader{.name = "X-Client-Role", .value = "Universal"},
-            };
-            if (!forward_agent->self_id.empty()) {
-                upstream_headers.push_back(noema::channel::WsHeader{
-                    .name = "X-Self-ID",
-                    .value = forward_agent->self_id,
-                });
-            }
-
-            auto qq_client = std::make_unique<noema::channel::OneBotClient>(ch);
-            auto miyu_client = std::make_unique<noema::channel::OneBotClient>(std::move(upstream_cfg));
-
-            auto* qq_ptr = qq_client.get();
-            auto* miyu_ptr = miyu_client.get();
-
-            auto qq_res = qq_client->start_raw(
-                io,
-                [miyu_ptr](std::string frame) { miyu_ptr->send_raw(std::move(frame)); },
-                [ch_id = ch.id, on_status](bool connected, std::string reason) {
-                    if (on_status) on_status(connected, ch_id + ": " + reason);
-                });
-            if (!qq_res) {
-                stop_channels();
-                return std::unexpected("failed to start forward channel '" + ch.id + "': " + qq_res.error());
-            }
-
-            auto miyu_res = miyu_client->start_raw(
-                io,
-                [qq_ptr](std::string frame) { qq_ptr->send_raw(std::move(frame)); },
-                [label = ch.id + "->" + forward_agent->id, on_status](bool connected, std::string reason) {
-                    if (on_status) on_status(connected, label + ": " + reason);
-                },
-                std::move(upstream_headers));
-            if (!miyu_res) {
-                qq_client->stop();
-                stop_channels();
-                return std::unexpected("failed to start miyu_forward upstream '" + forward_agent->id +
-                                       "': " + miyu_res.error());
-            }
-
-            std::scoped_lock lock{mutex_};
-            channels_[ch.id] = std::move(qq_client);
-            forward_bridges_[ch.id] = ForwardBridge{
-                .agent_id = forward_agent->id,
-                .upstream = std::move(miyu_client),
-            };
-            ++started;
-            continue;
-        }
-
-        auto client = std::make_unique<noema::channel::OneBotClient>(ch);
-        auto status_cb = [ch_id = ch.id, on_status](bool connected, std::string reason) {
-            if (on_status) {
-                on_status(connected, ch_id + ": " + reason);
-            }
-        };
-        auto res = client->start(
-            io,
-            [this](noema::model::IncomingMessage msg) { this->enqueue(std::move(msg)); },
-            std::move(status_cb));
-        if (!res) {
-            stop_channels();
-            return std::unexpected("failed to start channel '" + ch.id + "': " + res.error());
-        }
-        std::scoped_lock lock{mutex_};
-        channels_[ch.id] = std::move(client);
-        ++started;
-    }
-    return started;
-}
-
-void Dispatcher::stop_channels() {
-    std::unordered_map<std::string, std::unique_ptr<noema::channel::OneBotClient>> to_stop;
-    std::unordered_map<std::string, ForwardBridge> bridges_to_stop;
-    {
-        std::scoped_lock lock{mutex_};
-        to_stop.swap(channels_);
-        bridges_to_stop.swap(forward_bridges_);
-    }
-    for (auto& [_, client] : to_stop) {
-        if (client) {
-            client->stop();
-        }
-    }
-    for (auto& [_, bridge] : bridges_to_stop) {
-        if (bridge.upstream) {
-            bridge.upstream->stop();
-        }
-    }
-}
-
 Dispatcher::WorkerStrand Dispatcher::strand_for(std::string_view channel_id, std::string_view chat_id) {
     auto key = make_chat_key(channel_id, chat_id);
     std::scoped_lock lock{mutex_};
@@ -213,7 +77,7 @@ std::expected<void, std::string> Dispatcher::deliver_reply(const noema::model::O
     return it->second->send_message(outgoing);
 }
 
-DispatchResult Dispatcher::process_sync(const noema::model::IncomingMessage& message) {
+DispatchResult Dispatcher::process_sync(const noema::model::IncomingMessage& message, bool deliver) {
     DispatchResult result{
         .channel_id = message.channel_id,
         .chat_id = message.chat_id,
@@ -232,7 +96,7 @@ DispatchResult Dispatcher::process_sync(const noema::model::IncomingMessage& mes
     }
     result.agent_id = *agent_id;
 
-    auto* driver = registry_.find(*agent_id);
+    auto driver = registry_.find_shared(*agent_id);
     if (!driver) {
         result.error = "agent driver not registered: " + *agent_id;
         return result;
@@ -270,7 +134,7 @@ DispatchResult Dispatcher::process_sync(const noema::model::IncomingMessage& mes
 
     result.reply_text = reply->text;
 
-    if (!reply->text.empty()) {
+    if (deliver && !reply->text.empty()) {
         auto sent = deliver_reply(noema::model::OutgoingMessage{
             .channel_id = message.channel_id,
             .chat_id = message.chat_id,
@@ -279,6 +143,8 @@ DispatchResult Dispatcher::process_sync(const noema::model::IncomingMessage& mes
         });
         if (!sent) {
             result.error = sent.error();
+        } else {
+            result.delivered = true;
         }
     }
 
@@ -294,7 +160,7 @@ void Dispatcher::enqueue(noema::model::IncomingMessage message) {
         if (stopping_.load(std::memory_order_acquire)) {
             return;
         }
-        auto res = process_sync(msg);
+        auto res = process_sync(msg, true);
         CompletionCallback cb;
         {
             std::scoped_lock lock{mutex_};
@@ -315,27 +181,6 @@ void Dispatcher::stop() {
     if (pool_) {
         pool_->join();
     }
-}
-
-std::size_t Dispatcher::channel_count() const noexcept {
-    std::scoped_lock lock{mutex_};
-    return channels_.size();
-}
-
-std::size_t Dispatcher::connected_channel_count() const noexcept {
-    std::scoped_lock lock{mutex_};
-    std::size_t count = 0;
-    for (const auto& [_, client] : channels_) {
-        if (client && client->connected()) {
-            ++count;
-        }
-    }
-    return count;
-}
-
-std::size_t Dispatcher::forward_bridge_count() const noexcept {
-    std::scoped_lock lock{mutex_};
-    return forward_bridges_.size();
 }
 
 }  // namespace noema::runtime

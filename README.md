@@ -94,8 +94,8 @@ noema/
 │   ├── channel.cppm + channel/   # 异步 OneBot v11 WS 客户端（事件/原始帧双模式）与方言适配
 │   ├── agent.cppm + agent/       # Claude / Codex / Miyu / dsh (ACP JSON-RPC 2.0) 驱动与解析
 │   ├── router.cppm + router/     # 线程安全通道-Agent 绑定、会话管理与 Persona 读写
-│   ├── runtime.cppm + runtime/   # 异步消息调度器（线程池 + 按会话 Strand + Miyu 透明 WS 转发桥）
-│   └── server.cppm + server/     # 异步 RESTful /api/v1 路由、HTTP 服务与静态资源托管
+│   ├── runtime.cppm + runtime/   # 异步消息调度器（线程池 + 按会话 Strand + 通道热重载 + Miyu 透明转发桥）
+│   └── server.cppm + server/     # 异步 RESTful /api/v1 控制面（热生效/原子落盘/本地 dispatch）与静态资源托管
 ├── apps/
 │   ├── cli/main.cpp              # 基于 mcpplibs.cmdline 的 CLI 入口（serve / status / subos-check / version）
 │   ├── web/                      # TypeScript + Vite Web 控制台
@@ -104,7 +104,8 @@ noema/
     ├── core_test.cpp             # 模型、子进程、路由与 RESTful API 单元测试
     ├── runtime_test.cpp          # OneBot/Claude/Codex 解析、会话续接与回环 WS + 异步 HTTP 端到端测试
     ├── miyu_cmdline_test.cpp     # Miyu CLI 解析、透明双向 WS 桥接回环 E2E 与 cmdline 解析/lint 隔离测试
-    └── dsh_process_test.cpp      # ChildProcess 双向管道与 dsh ACP JSON-RPC 2.0 隔离测试
+    ├── dsh_process_test.cpp      # ChildProcess 双向管道与 dsh ACP JSON-RPC 2.0 隔离测试
+    └── control_persistence_test.cpp # 配置原子落盘、sessions.json 持久化、通道热重载与本地 dispatch 隔离测试
 ```
 
 ---
@@ -123,7 +124,7 @@ noema/
 # 编译核心库 noema_core 与 CLI 可执行文件 noema
 mcpp build
 
-# 运行全量模块化单元测试（core_test + runtime_test + miyu_cmdline_test + dsh_process_test，14 cases 全隔离运行）
+# 运行全量模块化单元测试（5 个测试程序共 17 cases，全部严格隔离运行）
 mcpp test
 ```
 
@@ -247,16 +248,18 @@ okrun target/dist/noema-0.1.0.okb status -c config/noema.example.json
 | Method | Endpoint | 说明 |
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | 服务健康检查与版本信息 |
-| `GET` | `/api/v1/status` | 通道、Agent、活跃会话的运行概览快照 |
+| `GET` | `/api/v1/status` | 通道、Agent、活跃会话与真实 WS 在线状态的运行概览快照 |
+| `GET` | `/api/v1/runtime/channels` | 查询各消息通道实时在线与转发桥连接状态 |
 | `GET` | `/api/v1/config` | 返回当前已加载的完整配置 |
-| `GET` / `POST` | `/api/v1/channels` | 列出所有消息通道 / 新增通道配置 |
-| `GET` / `DELETE` | `/api/v1/channels/{id}` | 查询 / 删除指定消息通道（同步清理绑定） |
-| `GET` | `/api/v1/agents` | 列出所有已配置 Agent 驱动 |
-| `GET` | `/api/v1/agents/{id}` | 查询指定 Agent 详情 |
-| `GET` / `PUT` | `/api/v1/agents/{id}/persona` | 读取 / 保存指定 Agent 绑定的 `SOUL.md` 人设 |
+| `GET` / `POST` | `/api/v1/channels` | 列出所有消息通道 / 新增通道配置（热生效并原子落盘） |
+| `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/channels/{id}` | 查询 / 更新 / 局部修改 / 删除通道（动态启停 WS 并原子落盘） |
+| `GET` / `POST` | `/api/v1/agents` | 列出所有已配置 Agent 驱动 / 新增 Agent（热注册并原子落盘） |
+| `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/agents/{id}` | 查询 / 更新 / 局部修改绑定与开关 / 删除 Agent（热生效并原子落盘） |
+| `GET` / `PUT` | `/api/v1/agents/{id}/persona` | 读取 / 原子保存指定 Agent 绑定的 `SOUL.md` 人设 |
 | `GET` | `/api/v1/bindings` | 查询 `channel ↔ agent` 路由绑定关系 |
-| `GET` | `/api/v1/sessions` | 列出当前活跃会话映射 |
-| `DELETE` | `/api/v1/sessions/{key}` | 清除 / 重置指定会话上下文 |
+| `GET` | `/api/v1/sessions` | 列出当前活跃会话映射（自动持久化至 `sessions.json`） |
+| `DELETE` | `/api/v1/sessions/{key}` | 清除 / 重置指定会话上下文并同步持久化 |
+| `POST` | `/api/v1/messages/dispatch` | 本地调试分发入口（默认 `deliver=false`，无需真实 QQ 即可实测整条路由与 Agent 链路） |
 | `GET` | `/api/v1/subos` | 查询 `xlings subos list --json` 沙箱状态 |
 
 ---
@@ -268,10 +271,11 @@ okrun target/dist/noema-0.1.0.okb status -c config/noema.example.json
 - [x] OneBot v11 `Boost.Beast` 异步 WebSocket 长连接、断线重连、事件解析与消息调度闭环
 - [x] Claude CLI JSON / Codex CLI JSONL / Miyu CLI JSON 输出解析与真实会话 ID 续接
 - [x] Miyu 透明双向 OneBot v11 WebSocket 转发桥（`miyu_forward`）与 `mcpplibs.cmdline` CLI 框架重构
-- [x] `mcpplibs.mtest` 全量隔离单测（14 cases，含回环 WS 与常驻 ACP E2E）与 OpenKAL 双架构（`x86_64` + `aarch64`）合并 `.okb` 打包验证
+- [x] `mcpplibs.mtest` 全量隔离单测（17 cases，含回环 WS、常驻 ACP 与热重载/持久化 E2E）与 OpenKAL 双架构（`x86_64` + `aarch64`）合并 `.okb` 打包验证
 - [x] `dsh` 常驻 stdio JSON-RPC 2.0（ACP v1）传输与常驻双向管道子进程封装（`ChildProcess`）
+- [x] 配置原子持久化、`sessions.json` 会话持久化、控制面与运行时热联动及 `/api/v1/messages/dispatch` 本地调试接口
 - [ ] `WS /api/v1/events` 实时日志流与前端人设/通道在线编辑面板
-- [ ] 配置原子持久化与本地 SQLite 会话存储
+- [ ] 本地 SQLite 会话历史归档（可选增强）
 - [ ] 更多消息通道接入（Telegram / Discord / Matrix）与 HuxerUI 原生桌面客户端（`apps/gui`）
 
 ---

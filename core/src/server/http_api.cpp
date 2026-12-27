@@ -163,6 +163,16 @@ ControlServer::~ControlServer() {
     stop();
 }
 
+void ControlServer::set_config_path(std::filesystem::path path) {
+    std::scoped_lock lock{mutex_};
+    config_path_ = std::move(path);
+}
+
+void ControlServer::set_runtime_hooks(RuntimeHooks hooks) {
+    std::scoped_lock lock{mutex_};
+    hooks_ = std::move(hooks);
+}
+
 noema::model::StatusSnapshot ControlServer::snapshot_locked() const {
     noema::model::StatusSnapshot snap{
         .service = "noema",
@@ -178,6 +188,26 @@ noema::model::StatusSnapshot ControlServer::snapshot_locked() const {
     }
     for (const auto& ag : config_.agents) {
         if (ag.enabled) snap.enabled_agents.push_back(ag.id);
+    }
+    if (hooks_.connected_channels) {
+        snap.connected_channels = hooks_.connected_channels();
+    }
+    if (hooks_.forward_bridges) {
+        snap.forward_bridges = hooks_.forward_bridges();
+    }
+    if (hooks_.channel_states) {
+        snap.channel_states = hooks_.channel_states();
+    } else {
+        snap.channel_states.reserve(config_.channels.size());
+        for (const auto& ch : config_.channels) {
+            snap.channel_states.push_back(noema::model::ChannelRuntimeState{
+                .id = ch.id,
+                .enabled = ch.enabled,
+                .active = false,
+                .connected = false,
+                .mode = "agent",
+            });
+        }
     }
     return snap;
 }

@@ -1,6 +1,7 @@
 module noema.router;
 
 import std;
+import noema.model;
 
 namespace noema::router {
 
@@ -16,16 +17,7 @@ std::expected<std::string, std::string> load_persona_file(const std::filesystem:
 }
 
 std::expected<void, std::string> save_persona_file(const std::filesystem::path& path, std::string_view content) {
-    if (path.has_parent_path()) {
-        std::error_code ec;
-        std::filesystem::create_directories(path.parent_path(), ec);
-    }
-    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
-    if (!ofs) {
-        return std::unexpected("failed to write persona file: " + path.string());
-    }
-    ofs << content;
-    return {};
+    return noema::model::write_file_atomic(path, content);
 }
 
 }  // namespace noema::router

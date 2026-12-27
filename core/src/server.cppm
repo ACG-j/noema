@@ -24,6 +24,16 @@ struct RouteMatch {
     std::string query{};
 };
 
+struct RuntimeHooks {
+    std::function<std::vector<noema::model::ChannelRuntimeState>()> channel_states{};
+    std::function<std::size_t()> connected_channels{};
+    std::function<std::size_t()> forward_bridges{};
+    std::function<std::expected<void, std::string>(const noema::model::AppConfig&)> on_config_changed{};
+    std::function<std::expected<void, std::string>(const noema::model::AgentConfig&)> on_agent_upserted{};
+    std::function<void(std::string_view)> on_agent_removed{};
+    std::function<noema::model::DispatchResponse(const noema::model::DispatchRequest&)> on_dispatch{};
+};
+
 RouteMatch parse_request_target(std::string_view target);
 std::string mime_type_for_extension(std::string_view ext);
 std::expected<HttpResponseData, std::string> load_static_asset(
@@ -37,6 +47,9 @@ public:
 
     ControlServer(const ControlServer&) = delete;
     ControlServer& operator=(const ControlServer&) = delete;
+
+    void set_config_path(std::filesystem::path path);
+    void set_runtime_hooks(RuntimeHooks hooks);
 
     [[nodiscard]] noema::model::StatusSnapshot snapshot() const;
     [[nodiscard]] HttpResponseData handle_http_request(const HttpRequestData& request);
@@ -53,14 +66,18 @@ private:
     class Listener;
 
     [[nodiscard]] noema::model::StatusSnapshot snapshot_locked() const;
+    std::expected<void, std::string> commit_config_locked(const noema::model::AppConfig& prev_config);
     HttpResponseData route_v1_api(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_channels(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_agents(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_sessions(const HttpRequestData& request, const RouteMatch& match);
+    HttpResponseData handle_messages_dispatch(const HttpRequestData& request);
 
     mutable std::mutex mutex_{};
     noema::model::AppConfig config_;
     noema::router::Router& router_;
+    std::filesystem::path config_path_{};
+    RuntimeHooks hooks_{};
     std::shared_ptr<Listener> listener_{};
 };
 

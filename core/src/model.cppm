@@ -34,6 +34,7 @@ struct AppConfig {
     std::uint16_t listen_port{8787};
     std::string web_dist_dir{"apps/web/dist"};
     std::string personas_dir{"config/personas"};
+    std::string sessions_file{};
     std::vector<ChannelConfig> channels{};
     std::vector<AgentConfig> agents{};
 };
@@ -73,6 +74,39 @@ struct PersonaDocument {
     std::string content{};
 };
 
+struct ChannelRuntimeState {
+    std::string id{};
+    bool enabled{false};
+    bool active{false};
+    bool connected{false};
+    std::string mode{"agent"};
+    std::string forward_agent_id{};
+    bool upstream_connected{false};
+};
+
+struct DispatchRequest {
+    std::string channel_id{};
+    std::string chat_id{"debug"};
+    std::string chat_type{"private"};
+    std::string sender_id{"local"};
+    std::string sender_name{"local"};
+    std::string text{};
+    bool mentioned_self{true};
+    bool deliver{false};
+};
+
+struct DispatchResponse {
+    bool ok{false};
+    bool skipped{false};
+    bool delivered{false};
+    std::string channel_id{};
+    std::string chat_id{};
+    std::string agent_id{};
+    std::string session_id{};
+    std::string reply_text{};
+    std::string error{};
+};
+
 struct StatusSnapshot {
     std::string service{"noema"};
     std::string version{"0.1.0"};
@@ -81,14 +115,26 @@ struct StatusSnapshot {
     std::size_t channel_count{0};
     std::size_t agent_count{0};
     std::size_t active_sessions{0};
+    std::size_t connected_channels{0};
+    std::size_t forward_bridges{0};
     std::vector<std::string> enabled_channels{};
     std::vector<std::string> enabled_agents{};
+    std::vector<ChannelRuntimeState> channel_states{};
 };
+
+[[nodiscard]] std::expected<void, std::string> write_file_atomic(
+    const std::filesystem::path& path,
+    std::string_view content);
 
 std::expected<std::string, std::string> to_json(const AppConfig& config);
 std::expected<AppConfig, std::string> parse_config_json(std::string_view json_text);
 std::expected<AppConfig, std::string> load_config_file(const std::filesystem::path& path);
 std::expected<void, std::string> save_config_file(const std::filesystem::path& path, const AppConfig& config);
+
+std::expected<std::vector<SessionView>, std::string> load_sessions_file(const std::filesystem::path& path);
+std::expected<void, std::string> save_sessions_file(
+    const std::filesystem::path& path,
+    const std::vector<SessionView>& sessions);
 
 std::expected<std::string, std::string> to_json(const ChannelConfig& channel);
 std::expected<std::string, std::string> to_json(const std::vector<ChannelConfig>& channels);
@@ -96,10 +142,16 @@ std::expected<ChannelConfig, std::string> parse_channel_json(std::string_view js
 
 std::expected<std::string, std::string> to_json(const AgentConfig& agent);
 std::expected<std::string, std::string> to_json(const std::vector<AgentConfig>& agents);
+std::expected<AgentConfig, std::string> parse_agent_json(std::string_view json_text);
+
 std::expected<std::string, std::string> to_json(const std::vector<BindingView>& bindings);
 std::expected<std::string, std::string> to_json(const std::vector<SessionView>& sessions);
 std::expected<std::string, std::string> to_json(const PersonaDocument& doc);
 std::expected<PersonaDocument, std::string> parse_persona_json(std::string_view json_text);
+
+std::expected<std::string, std::string> to_json(const std::vector<ChannelRuntimeState>& states);
+std::expected<DispatchRequest, std::string> parse_dispatch_request_json(std::string_view json_text);
+std::expected<std::string, std::string> to_json(const DispatchResponse& response);
 
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const IncomingMessage& msg);

@@ -50,13 +50,17 @@ public:
         std::string id,
         std::unique_ptr<Driver> driver,
         noema::model::AgentConfig config = {});
+    std::expected<void, std::string> sync_agent(const noema::model::AgentConfig& config);
+    bool remove(std::string_view agent_id);
 
     [[nodiscard]] Driver* find(std::string_view agent_id) const noexcept;
+    [[nodiscard]] std::shared_ptr<Driver> find_shared(std::string_view agent_id) const;
     [[nodiscard]] std::optional<noema::model::AgentConfig> find_config(std::string_view agent_id) const;
     [[nodiscard]] std::vector<std::string> ids() const;
 
 private:
-    std::unordered_map<std::string, std::unique_ptr<Driver>> drivers_{};
+    mutable std::mutex mutex_{};
+    std::unordered_map<std::string, std::shared_ptr<Driver>> drivers_{};
     std::unordered_map<std::string, noema::model::AgentConfig> configs_{};
 };
 
