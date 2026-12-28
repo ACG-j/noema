@@ -75,6 +75,7 @@ std::expected<noema::model::ChannelConfig, std::string> patch_channel_json(
         !apply_string(obj, "endpoint", out.endpoint) ||
         !apply_string(obj, "access_token", out.access_token) ||
         !apply_string(obj, "tls_ca_file", out.tls_ca_file) ||
+        !apply_string(obj, "admin_url", out.admin_url) ||
         !apply_bool(obj, "enabled", out.enabled) ||
         !apply_bool(obj, "require_mention_in_group", out.require_mention_in_group) ||
         !apply_string_vec(obj, "allow_groups", out.allow_groups) ||
@@ -112,6 +113,7 @@ std::expected<noema::model::AgentConfig, std::string> patch_agent_json(
         !apply_string(obj, "self_id", out.self_id) ||
         !apply_string(obj, "persona_file", out.persona_file) ||
         !apply_string(obj, "persona_name", out.persona_name) ||
+        !apply_string(obj, "admin_url", out.admin_url) ||
         !apply_string_vec(obj, "bind_channels", out.bind_channels) ||
         !apply_bool(obj, "enabled", out.enabled)) {
         return std::unexpected("invalid field type in agent patch");

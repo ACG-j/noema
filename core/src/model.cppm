@@ -12,6 +12,7 @@ struct ChannelConfig {
     std::string endpoint{};
     std::string access_token{};
     std::string tls_ca_file{};
+    std::string admin_url{};
     bool enabled{true};
     bool require_mention_in_group{false};
     std::vector<std::string> allow_groups{};
@@ -33,6 +34,7 @@ struct AgentConfig {
     std::string self_id{};
     std::string persona_file{};
     std::string persona_name{};
+    std::string admin_url{};
     std::vector<std::string> bind_channels{};
     bool enabled{true};
 };
@@ -125,6 +127,29 @@ struct LogEntry {
     std::string message{};
 };
 
+struct AgentCapabilitiesView {
+    std::string kind{};
+    std::string label{};
+    std::string description{};
+    bool supports_persona_file{false};
+    bool supports_persona_name{false};
+    bool is_relay{false};
+    bool uses_command{false};
+    bool uses_endpoint{false};
+};
+
+struct ChannelDriverView {
+    std::string driver{};
+    std::string label{};
+    std::string description{};
+    std::string default_endpoint{};
+};
+
+struct CapabilitiesSnapshot {
+    std::vector<AgentCapabilitiesView> agent_kinds{};
+    std::vector<ChannelDriverView> channel_drivers{};
+};
+
 struct StatusSnapshot {
     std::string service{"noema"};
     std::string version{"0.1.0"};
@@ -173,6 +198,7 @@ std::expected<std::string, std::string> to_json(const DispatchResponse& response
 std::expected<std::string, std::string> to_json(const LogEntry& entry);
 std::expected<std::string, std::string> to_json(const std::vector<LogEntry>& entries);
 
+std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const IncomingMessage& msg);
 std::expected<IncomingMessage, std::string> parse_incoming_json(std::string_view json_text);

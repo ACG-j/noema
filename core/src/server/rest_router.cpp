@@ -1,6 +1,7 @@
 module noema.server;
 
 import std;
+import noema.agent;
 import noema.model;
 import noema.router;
 import noema.subos;
@@ -248,6 +249,13 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
     }
 
     if (segs.size() == 5 && segs[4] == "persona") {
+        auto cap = noema::agent::agent_capabilities_for(it->kind);
+        if (!cap || !cap->supports_persona_file) {
+            return error_response(
+                400,
+                "persona_file_unsupported",
+                "agent kind '" + it->kind + "' does not use SOUL.md persona files");
+        }
         std::filesystem::path path = it->persona_file.empty()
                                          ? (std::filesystem::path{config_.personas_dir} / (id + ".SOUL.md"))
                                          : std::filesystem::path{it->persona_file};
@@ -314,6 +322,18 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
     }
     if (!is_authorized(request, match.query)) {
         return error_response(401, "unauthorized", "valid Bearer token or ?token= required");
+    }
+    if (resource == "capabilities" && segs.size() == 3) {
+        if (request.method != "GET") return error_response(405, "method_not_allowed");
+        noema::model::CapabilitiesSnapshot caps{
+            .agent_kinds = noema::agent::all_agent_capabilities(),
+            .channel_drivers = {
+                {"deepsuki", "QQ (DeepSuki)", "OneBot v11 协议端（DeepSukiQQNT）", "ws://127.0.0.1:5701"},
+                {"napcat", "QQ (NapCat)", "OneBot v11 协议端（NapCat）", "ws://127.0.0.1:3002"},
+                {"onebot", "通用 OneBot v11", "兼容任何标准 OneBot v11 WebSocket 服务", "ws://127.0.0.1:3001"},
+            },
+        };
+        return from_json_expected(noema::model::to_json(caps));
     }
     if (resource == "status" && segs.size() == 3) {
         if (request.method != "GET") return error_response(405, "method_not_allowed");

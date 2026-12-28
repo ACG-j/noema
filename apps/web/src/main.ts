@@ -1,261 +1,128 @@
 import "./style.css";
+import { ApiError, eventsWsUrl, getApiToken, noemaApi, setApiToken, type NoemaEvent } from "./api";
 import {
-  ApiError,
-  eventsWsUrl,
-  getApiToken,
-  noemaApi,
-  setApiToken,
-  type AgentConfig,
-  type ChannelConfig,
-  type ChannelRuntimeState,
-  type LogEntry,
-  type NoemaEvent,
-  type SessionView,
-  type StatusSnapshot,
-} from "./api";
-import { bindChannelsPanel, renderChannelsPanel, type ChannelsPanelState } from "./panels/channels_panel";
-import { bindAgentsPanel, renderAgentsPanel, type AgentsPanelState } from "./panels/agents_panel";
-import {
-  bindOpsPanel,
-  renderDispatchAndSessionsPanel,
-  renderLogsPanel,
-  type OpsPanelState,
-} from "./panels/ops_panel";
-import { errorMessage, escapeHtml } from "./ui_helpers";
-
-type TabId = "channels" | "agents" | "ops" | "logs";
+  agentCap,
+  createInitialState,
+  navigate,
+  parseHash,
+  type AppState,
+} from "./store";
+import { errorMessage, escapeHtml } from "./ui";
+import { bindOverviewView, renderOverviewView } from "./views/overview_view";
+import { bindChannelsView, renderChannelsView } from "./views/channels_view";
+import { bindChannelDetailView, renderChannelDetailView } from "./views/channel_detail_view";
+import { bindAgentsView, renderAgentsView } from "./views/agents_view";
+import { bindAgentDetailView, renderAgentDetailView } from "./views/agent_detail_view";
+import { bindLogsView, renderLogsView } from "./views/logs_view";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
+const state: AppState = createInitialState();
 
-let activeTab: TabId = "channels";
-let statusData: StatusSnapshot | null = null;
-let channelsData: ChannelConfig[] = [];
-let agentsData: AgentConfig[] = [];
-let sessionsData: SessionView[] = [];
-let logsData: LogEntry[] = [];
-let connError: string | null = null;
-let authRequired = false;
-let showTokenBar = false;
-let banner: { kind: "ok" | "err"; text: string } | null = null;
-let wsConnected = false;
 let wsSocket: WebSocket | null = null;
 let wsRetryMs = 1000;
 let wsRetryTimer: number | null = null;
+let noticeTimer: number | null = null;
 
-const channelsState: ChannelsPanelState = { editingId: null, showCreate: false };
-const agentsState: AgentsPanelState = {
-  showCreate: false,
-  personaAgentId: null,
-  personaPath: "",
-  personaContent: "",
-  personaLoading: false,
-};
-const opsState: OpsPanelState = {
-  dispatchChannelId: "",
-  dispatchChatId: "debug_chat",
-  dispatchChatType: "private",
-  dispatchMentioned: true,
-  dispatchDeliver: false,
-  dispatchInput: "",
-  dispatchBusy: false,
-  chatHistory: [],
-  logLevel: "all",
-  logAutoRefresh: true,
-};
-
-function setBanner(kind: "ok" | "err", text: string): void {
-  banner = { kind, text };
+function setNotice(kind: "ok" | "err", text: string): void {
+  if (!text) return;
+  state.notice = { kind, text };
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => {
+    state.notice = null;
+    if (canLiveRerender()) render();
+  }, 4000);
   render();
 }
 
-async function refreshLogs(): Promise<void> {
-  try {
-    logsData = await noemaApi.logs(0, 200, opsState.logLevel);
-    render();
-  } catch (err) {
-    setBanner("err", errorMessage(err));
-  }
+function canLiveRerender(): boolean {
+  if (state.showTokenModal || state.showCreateChannel || state.showCreateAgent) return false;
+  if (state.route.name === "channel") return false;
+  if (state.route.name === "agent" && state.route.sub !== "activity") return false;
+  if (state.route.name === "logs" && state.logPaused) return false;
+  return true;
+}
+
+function maybeLoadPersona(): void {
+  const route = state.route;
+  if (route.name !== "agent" || route.sub !== "persona") return;
+  const ag = state.agents.find((a) => a.id === route.id);
+  const cap = ag ? agentCap(state, ag.kind) : undefined;
+  if (!ag || !cap?.supports_persona_file) return;
+  if (state.personaLoadedFor === ag.id || state.personaLoading) return;
+
+  state.personaLoading = true;
+  state.personaPath = ag.persona_file;
+  state.personaContent = "";
+  const targetId = ag.id;
+  void noemaApi
+    .getPersona(targetId)
+    .then((doc) => {
+      state.personaLoadedFor = targetId;
+      state.personaPath = doc.path;
+      state.personaContent = doc.content;
+    })
+    .catch(() => {
+      state.personaLoadedFor = targetId;
+      state.personaPath = ag.persona_file;
+      state.personaContent = "";
+    })
+    .finally(() => {
+      state.personaLoading = false;
+      render();
+    });
 }
 
 async function refreshAll(): Promise<void> {
   try {
-    const [, status, channels, agents, sessions, logs] = await Promise.all([
+    const [, capabilities, status, channels, agents, sessions, logs] = await Promise.all([
       noemaApi.health(),
+      noemaApi.capabilities(),
       noemaApi.status(),
       noemaApi.channels(),
       noemaApi.agents(),
       noemaApi.sessions(),
-      noemaApi.logs(0, 200, opsState.logLevel),
+      noemaApi.logs(0, 200, "all"),
     ]);
-    statusData = status;
-    channelsData = channels;
-    agentsData = agents;
-    sessionsData = sessions;
-    logsData = logs;
-    connError = null;
-    authRequired = false;
+    state.capabilities = capabilities;
+    state.status = status;
+    state.channels = channels;
+    state.agents = agents;
+    state.sessions = sessions;
+    state.logs = logs;
+    state.connError = null;
+    state.authRequired = false;
+    maybeLoadPersona();
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
-      authRequired = true;
-      showTokenBar = true;
-      connError = "控制面已启用鉴权，请输入 api_token";
+      state.authRequired = true;
+      state.showTokenModal = true;
+      state.connError = "此控制面已开启访问密码，请输入 API Token。";
     } else {
-      connError = errorMessage(err);
+      state.connError = errorMessage(err);
     }
   }
   render();
 }
 
-function render(): void {
-  const runtimeMap = new Map<string, ChannelRuntimeState>();
-  for (const rt of statusData?.channel_states ?? []) {
-    runtimeMap.set(rt.id, rt);
-  }
-
-  const healthBadge = connError
-    ? `<span class="badge err">未连接后端</span>`
-    : `<span class="badge ok">已连接 v${escapeHtml(statusData?.version ?? "0.1.0")}${wsConnected ? " · 实时" : " · 轮询"}</span>`;
-
-  const tabs: Array<{ id: TabId; label: string }> = [
-    { id: "channels", label: `通道 (${channelsData.length})` },
-    { id: "agents", label: `Agent 与人设 (${agentsData.length})` },
-    { id: "ops", label: `测试对话与会话 (${sessionsData.length})` },
-    { id: "logs", label: `实时日志 (${logsData.length})` },
-  ];
-
-  let bodyHtml = "";
-  if (activeTab === "channels") {
-    bodyHtml = renderChannelsPanel(channelsData, runtimeMap, channelsState);
-  } else if (activeTab === "agents") {
-    bodyHtml = renderAgentsPanel(agentsData, channelsData, agentsState);
-  } else if (activeTab === "ops") {
-    bodyHtml = renderDispatchAndSessionsPanel(channelsData, sessionsData, opsState);
-  } else {
-    bodyHtml = renderLogsPanel(logsData, opsState);
-  }
-
-  root.innerHTML = `
-    <main class="shell">
-      <header class="topbar">
-        <div>
-          <h1 class="title">Noema 控制台</h1>
-          <div class="muted">C++26 Named Modules · RESTful /api/v1 · 实时热重载控制面</div>
-        </div>
-        <div class="row-actions">
-          ${healthBadge}
-          <button id="token-btn" type="button" class="btn-ghost">${getApiToken() ? "Token · 已配置" : "Token"}</button>
-          <button id="refresh-btn" type="button" class="btn-ghost">刷新</button>
-        </div>
-      </header>
-
-      ${showTokenBar || authRequired ? `
-        <form id="token-form" class="banner" style="gap:8px;align-items:center;">
-          <span>API Token：</span>
-          <input id="token-input" type="password" value="${escapeHtml(getApiToken())}" placeholder="留空表示无鉴权" style="flex:1;max-width:340px;" />
-          <button type="submit" class="btn-sm">保存并重连</button>
-          <button type="button" class="btn-ghost btn-sm" id="token-clear">清除</button>
-          ${authRequired ? "" : `<button type="button" class="btn-ghost btn-sm" id="token-close">收起</button>`}
-        </form>
-      ` : ""}
-
-      ${connError ? `<div class="banner err"><strong>后端连接失败：</strong>${escapeHtml(connError)}</div>` : ""}
-      ${banner ? `<div class="banner ${banner.kind}"><span>${escapeHtml(banner.text)}</span><button type="button" class="btn-ghost btn-sm" id="banner-close">×</button></div>` : ""}
-
-      <section class="metrics">
-        <div class="metric"><span class="muted">监听地址</span><strong class="mono">${escapeHtml(statusData ? `${statusData.listen_host}:${statusData.listen_port}` : "-")}</strong></div>
-        <div class="metric"><span class="muted">在线 / 通道数</span><strong>${statusData?.connected_channels ?? 0} / ${statusData?.channel_count ?? 0}</strong></div>
-        <div class="metric"><span class="muted">启用 Agent</span><strong>${statusData?.enabled_agents.length ?? 0} / ${statusData?.agent_count ?? 0}</strong></div>
-        <div class="metric"><span class="muted">转发桥 / 会话</span><strong>${statusData?.forward_bridges ?? 0} / ${statusData?.active_sessions ?? 0}</strong></div>
-      </section>
-
-      <nav class="tabs">
-        ${tabs
-          .map(
-            (t) => `<button type="button" class="tab ${activeTab === t.id ? "active" : ""}" data-tab="${t.id}">${escapeHtml(t.label)}</button>`
-          )
-          .join("")}
-      </nav>
-
-      <div id="panel-host">${bodyHtml}</div>
-    </main>
-  `;
-
-  root.querySelector<HTMLButtonElement>("#refresh-btn")?.addEventListener("click", () => void refreshAll());
-  root.querySelector<HTMLButtonElement>("#token-btn")?.addEventListener("click", () => {
-    showTokenBar = !showTokenBar;
-    render();
-  });
-  root.querySelector<HTMLButtonElement>("#token-close")?.addEventListener("click", () => {
-    showTokenBar = false;
-    render();
-  });
-  root.querySelector<HTMLButtonElement>("#token-clear")?.addEventListener("click", () => {
-    setApiToken("");
-    reconnectWsNow();
-    void refreshAll();
-  });
-  root.querySelector<HTMLFormElement>("#token-form")?.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const input = root.querySelector<HTMLInputElement>("#token-input");
-    setApiToken(input?.value ?? "");
-    showTokenBar = false;
-    reconnectWsNow();
-    void refreshAll();
-  });
-  root.querySelector<HTMLButtonElement>("#banner-close")?.addEventListener("click", () => {
-    banner = null;
-    render();
-  });
-  root.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      activeTab = btn.dataset.tab as TabId;
-      render();
-    });
-  });
-
-  const host = root.querySelector<HTMLDivElement>("#panel-host")!;
-  const onMutated = async (notice: string) => {
-    banner = { kind: "ok", text: notice };
-    await refreshAll();
-  };
-  const onError = (msg: string) => setBanner("err", msg);
-
-  if (activeTab === "channels") {
-    bindChannelsPanel(host, channelsState, { onMutated, onError, onRerender: render });
-  } else if (activeTab === "agents") {
-    bindAgentsPanel(host, agentsState, { onMutated, onError, onRerender: render });
-  } else {
-    bindOpsPanel(host, opsState, { onMutated, onRefreshLogs: refreshLogs, onError, onRerender: render });
-  }
-}
-
-function canLiveRerender(): boolean {
-  if (activeTab === "channels" && (channelsState.showCreate || channelsState.editingId)) return false;
-  if (activeTab === "agents" && (agentsState.showCreate || agentsState.personaAgentId)) return false;
-  if (activeTab === "ops") return false;
-  return true;
-}
-
 function handleEvent(evt: NoemaEvent): void {
   if (evt.type === "hello" || evt.type === "status") {
-    statusData = evt.data;
-    connError = null;
+    state.status = evt.data;
+    state.connError = null;
     if (canLiveRerender()) render();
     return;
   }
   if (evt.type === "log") {
-    if (opsState.logLevel !== "all" && evt.data.level !== opsState.logLevel) return;
-    if (!opsState.logAutoRefresh) return;
-    if (logsData.some((item) => item.seq === evt.data.seq)) return;
-    logsData = [...logsData, evt.data].slice(-200);
-    if (canLiveRerender()) render();
+    if (!state.logs.some((l) => l.seq === evt.data.seq)) {
+      state.logs = [...state.logs, evt.data].slice(-300);
+      if (canLiveRerender()) render();
+    }
     return;
   }
   if (evt.type === "dispatch") {
     void noemaApi
       .sessions()
       .then((sessions) => {
-        sessionsData = sessions;
+        state.sessions = sessions;
         if (canLiveRerender()) render();
       })
       .catch(() => {});
@@ -263,7 +130,7 @@ function handleEvent(evt: NoemaEvent): void {
 }
 
 function reconnectWsNow(): void {
-  authRequired = false;
+  state.authRequired = false;
   if (wsRetryTimer !== null) {
     window.clearTimeout(wsRetryTimer);
     wsRetryTimer = null;
@@ -278,20 +145,17 @@ function reconnectWsNow(): void {
 }
 
 function connectEventsWs(): void {
-  if (authRequired) return;
-  if (wsSocket && (wsSocket.readyState === WebSocket.OPEN || wsSocket.readyState === WebSocket.CONNECTING)) {
-    return;
-  }
+  if (state.authRequired) return;
+  if (wsSocket && (wsSocket.readyState === WebSocket.OPEN || wsSocket.readyState === WebSocket.CONNECTING)) return;
+
   const socket = new WebSocket(eventsWsUrl());
   wsSocket = socket;
 
   socket.addEventListener("open", () => {
-    wsConnected = true;
+    state.wsConnected = true;
     wsRetryMs = 1000;
-    connError = null;
     if (canLiveRerender()) render();
   });
-
   socket.addEventListener("message", (ev) => {
     if (typeof ev.data !== "string") return;
     try {
@@ -300,12 +164,11 @@ function connectEventsWs(): void {
       // Ignore malformed event frames.
     }
   });
-
   socket.addEventListener("close", () => {
     if (wsSocket === socket) wsSocket = null;
-    wsConnected = false;
+    state.wsConnected = false;
     if (canLiveRerender()) render();
-    if (authRequired) return;
+    if (state.authRequired) return;
     if (wsRetryTimer !== null) window.clearTimeout(wsRetryTimer);
     const delay = wsRetryMs;
     wsRetryMs = Math.min(wsRetryMs * 2, 10000);
@@ -314,26 +177,144 @@ function connectEventsWs(): void {
       connectEventsWs();
     }, delay);
   });
-
-  socket.addEventListener("error", () => {
-    socket.close();
-  });
+  socket.addEventListener("error", () => socket.close());
 }
 
-window.setInterval(() => {
-  if (document.hidden || wsConnected) return;
-  if (activeTab === "logs" && opsState.logAutoRefresh) {
-    void refreshLogs();
-  } else if (activeTab === "channels" && !channelsState.showCreate && !channelsState.editingId) {
-    void noemaApi
-      .status()
-      .then((s) => {
-        statusData = s;
-        connError = null;
-        render();
-      })
-      .catch(() => {});
+function render(): void {
+  const navActive = (name: "overview" | "channels" | "agents" | "logs") => {
+    if (name === "channels") return state.route.name === "channels" || state.route.name === "channel";
+    if (name === "agents") return state.route.name === "agents" || state.route.name === "agent";
+    return state.route.name === name;
+  };
+
+  let stageHtml = "";
+  if (state.route.name === "overview") stageHtml = renderOverviewView(state);
+  else if (state.route.name === "channels") stageHtml = renderChannelsView(state);
+  else if (state.route.name === "channel") stageHtml = renderChannelDetailView(state, state.route.id);
+  else if (state.route.name === "agents") stageHtml = renderAgentsView(state);
+  else if (state.route.name === "agent") stageHtml = renderAgentDetailView(state, state.route.id, state.route.sub);
+  else stageHtml = renderLogsView(state);
+
+  const connPill = state.connError
+    ? `<span class="pill err"><i class="dot"></i>未连接</span>`
+    : `<span class="pill ${state.wsConnected ? "ok" : "warn"}"><i class="dot"></i>${state.wsConnected ? "实时已连接" : "轮询模式"}</span>`;
+
+  const tokenModal = state.showTokenModal
+    ? `
+      <div class="modal-backdrop">
+        <form id="token-modal-form" class="modal card form-stack">
+          <div class="section-head">
+            <h2>访问密码（API Token）</h2>
+            ${state.authRequired ? "" : `<button type="button" class="btn btn-ghost btn-sm" id="token-cancel">关闭</button>`}
+          </div>
+          <p class="muted">当后端配置了 <code>api_token</code> 时，浏览器需要凭此 Token 访问控制面。</p>
+          <input id="token-input" type="password" value="${escapeHtml(getApiToken())}" placeholder="留空表示无密码" />
+          <div class="form-footer">
+            <button type="button" class="btn btn-ghost btn-sm" id="token-clear">清除</button>
+            <button type="submit" class="btn">保存并连接</button>
+          </div>
+        </form>
+      </div>`
+    : "";
+
+  root.innerHTML = `
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">N</span>
+          <div>
+            <div class="brand-name">Noema</div>
+            <div class="brand-ver">v${escapeHtml(state.status?.version ?? "0.1.0")}</div>
+          </div>
+        </div>
+        <nav class="nav">
+          <button type="button" class="nav-item ${navActive("overview") ? "active" : ""}" data-nav="overview">总览</button>
+          <button type="button" class="nav-item ${navActive("channels") ? "active" : ""}" data-nav="channels">消息平台 <em>${state.channels.length}</em></button>
+          <button type="button" class="nav-item ${navActive("agents") ? "active" : ""}" data-nav="agents">AI 助手 <em>${state.agents.length}</em></button>
+          <button type="button" class="nav-item ${navActive("logs") ? "active" : ""}" data-nav="logs">实时日志</button>
+        </nav>
+        <div class="sidebar-foot">
+          ${connPill}
+          <div class="foot-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="open-token-btn">${getApiToken() ? "已设密码" : "访问密码"}</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="global-refresh-btn">刷新</button>
+          </div>
+        </div>
+      </aside>
+      <main class="stage">
+        ${state.connError ? `<div class="callout err"><span>${escapeHtml(state.connError)}</span></div>` : ""}
+        ${state.notice ? `<div class="toast ${state.notice.kind}"><span>${escapeHtml(state.notice.text)}</span><button type="button" class="btn-icon" id="notice-close">×</button></div>` : ""}
+        <div id="view-host">${stageHtml}</div>
+      </main>
+    </div>
+    ${tokenModal}
+  `;
+
+  root.querySelectorAll<HTMLButtonElement>("[data-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.nav as "overview" | "channels" | "agents" | "logs";
+      navigate({ name: target });
+    });
+  });
+  root.querySelector<HTMLButtonElement>("#global-refresh-btn")?.addEventListener("click", () => void refreshAll());
+  root.querySelector<HTMLButtonElement>("#open-token-btn")?.addEventListener("click", () => {
+    state.showTokenModal = true;
+    render();
+  });
+  root.querySelector<HTMLButtonElement>("#token-cancel")?.addEventListener("click", () => {
+    state.showTokenModal = false;
+    render();
+  });
+  root.querySelector<HTMLButtonElement>("#token-clear")?.addEventListener("click", () => {
+    setApiToken("");
+    state.showTokenModal = false;
+    reconnectWsNow();
+    void refreshAll();
+  });
+  root.querySelector<HTMLFormElement>("#token-modal-form")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const val = root.querySelector<HTMLInputElement>("#token-input")?.value ?? "";
+    setApiToken(val);
+    state.showTokenModal = false;
+    reconnectWsNow();
+    void refreshAll();
+  });
+  root.querySelector<HTMLButtonElement>("#notice-close")?.addEventListener("click", () => {
+    state.notice = null;
+    render();
+  });
+
+  const host = root.querySelector<HTMLDivElement>("#view-host")!;
+  const cb = {
+    onMutated: async (msg: string) => {
+      await refreshAll();
+      if (msg) setNotice("ok", msg);
+    },
+    onError: (msg: string) => setNotice("err", msg),
+    onRerender: () => render(),
+  };
+
+  if (state.route.name === "overview") bindOverviewView(host);
+  else if (state.route.name === "channels") bindChannelsView(host, state, cb);
+  else if (state.route.name === "channel") bindChannelDetailView(host, state, state.route.id, cb);
+  else if (state.route.name === "agents") bindAgentsView(host, state, cb);
+  else if (state.route.name === "agent") bindAgentDetailView(host, state, state.route.id, cb);
+  else bindLogsView(host, state, cb);
+}
+
+window.addEventListener("hashchange", () => {
+  const prevRoute = state.route;
+  state.route = parseHash(window.location.hash);
+  if (state.route.name === "agent" && (prevRoute.name !== "agent" || prevRoute.id !== state.route.id)) {
+    state.personaLoadedFor = null;
   }
+  maybeLoadPersona();
+  render();
+});
+
+window.setInterval(() => {
+  if (document.hidden || state.wsConnected || state.authRequired) return;
+  if (canLiveRerender()) void refreshAll();
 }, 5000);
 
 void refreshAll();

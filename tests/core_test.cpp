@@ -174,3 +174,44 @@ UTest subos_wrap_and_resolve{"noema.subos wraps exec specs and resolves fallback
     auto resolved_spec = noema::subos::resolve_run_spec(spec);
     expect(eq(resolved_spec.executable, resolved_xlings));
 }};
+
+UTest capabilities_and_persona_guard{
+    "GET /api/v1/capabilities reports driver metadata and persona endpoint rejects unsupported kinds",
+    tag{"server"},
+    [] {
+        noema::model::AppConfig cfg{
+            .agents = {
+                {.id = "ag_dsh", .kind = "dsh_rpc", .enabled = true},
+                {.id = "ag_miyu_cli", .kind = "miyu_cli", .enabled = true},
+                {.id = "ag_miyu_fwd", .kind = "miyu_forward", .enabled = true},
+            },
+        };
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+
+        auto caps = srv.handle_http_request({.method = "GET", .target = "/api/v1/capabilities"});
+        expect(eq(caps.status, 200u));
+        expect(caps.body.contains("dsh_rpc"));
+        expect(caps.body.contains("miyu_forward"));
+        expect(caps.body.contains("supports_persona_file"));
+
+        auto cli_get = srv.handle_http_request({.method = "GET", .target = "/api/v1/agents/ag_miyu_cli/persona"});
+        expect(eq(cli_get.status, 400u));
+        expect(cli_get.body.contains("persona_file_unsupported"));
+
+        auto fwd_put = srv.handle_http_request({
+            .method = "PUT",
+            .target = "/api/v1/agents/ag_miyu_fwd/persona",
+            .body = R"({"content":"should fail"})",
+        });
+        expect(eq(fwd_put.status, 400u));
+        expect(fwd_put.body.contains("persona_file_unsupported"));
+
+        auto patched = srv.handle_http_request({
+            .method = "PATCH",
+            .target = "/api/v1/agents/ag_miyu_fwd",
+            .body = R"({"admin_url":"http://127.0.0.1:8300"})",
+        });
+        expect(eq(patched.status, 200u));
+        expect(patched.body.contains("http://127.0.0.1:8300"));
+    }};

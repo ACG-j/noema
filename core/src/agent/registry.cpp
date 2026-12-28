@@ -5,6 +5,70 @@ import noema.model;
 
 namespace noema::agent {
 
+std::vector<noema::model::AgentCapabilitiesView> all_agent_capabilities() {
+    return {
+        {
+            .kind = "claude_cli",
+            .label = "Claude Code",
+            .description = "通过本机 claude 命令行对话，支持编辑 SOUL.md 人设与会话续接",
+            .supports_persona_file = true,
+            .supports_persona_name = false,
+            .is_relay = false,
+            .uses_command = true,
+            .uses_endpoint = false,
+        },
+        {
+            .kind = "codex_cli",
+            .label = "Codex",
+            .description = "通过本机 codex 命令行对话，支持编辑 SOUL.md 人设与线程续接",
+            .supports_persona_file = true,
+            .supports_persona_name = false,
+            .is_relay = false,
+            .uses_command = true,
+            .uses_endpoint = false,
+        },
+        {
+            .kind = "dsh_rpc",
+            .label = "DSH 常驻助手",
+            .description = "通过常驻 ACP 协议连接本机 dsh，响应快且支持 SOUL.md 人设",
+            .supports_persona_file = true,
+            .supports_persona_name = false,
+            .is_relay = false,
+            .uses_command = true,
+            .uses_endpoint = false,
+        },
+        {
+            .kind = "miyu_cli",
+            .label = "Miyu 命令行对话",
+            .description = "调用 miyu ask 对话；人设由 Miyu 自身管理（可填 persona 名称），不读取 SOUL.md",
+            .supports_persona_file = false,
+            .supports_persona_name = true,
+            .is_relay = false,
+            .uses_command = true,
+            .uses_endpoint = false,
+        },
+        {
+            .kind = "miyu_forward",
+            .label = "Miyu 透明转发",
+            .description = "将消息平台原样转发给 miyu im；人设、白名单与策略均在 Miyu 面板管理",
+            .supports_persona_file = false,
+            .supports_persona_name = false,
+            .is_relay = true,
+            .uses_command = false,
+            .uses_endpoint = true,
+        },
+    };
+}
+
+std::optional<noema::model::AgentCapabilitiesView> agent_capabilities_for(std::string_view kind) {
+    for (auto cap : all_agent_capabilities()) {
+        if (cap.kind == kind) {
+            return cap;
+        }
+    }
+    return std::nullopt;
+}
+
 std::expected<void, std::string> Registry::register_from_config(const noema::model::AgentConfig& config) {
     if (config.id.empty()) {
         return std::unexpected("agent config id is empty");

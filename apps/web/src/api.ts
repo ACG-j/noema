@@ -36,6 +36,8 @@ export interface ChannelConfig {
   subos_name: string;
   endpoint: string;
   access_token: string;
+  tls_ca_file: string;
+  admin_url: string;
   enabled: boolean;
   require_mention_in_group: boolean;
   allow_groups: string[];
@@ -57,13 +59,32 @@ export interface AgentConfig {
   self_id: string;
   persona_file: string;
   persona_name: string;
+  admin_url: string;
   bind_channels: string[];
   enabled: boolean;
 }
 
-export interface BindingView {
-  channel_id: string;
-  agent_id: string;
+export interface AgentCapabilities {
+  kind: string;
+  label: string;
+  description: string;
+  supports_persona_file: boolean;
+  supports_persona_name: boolean;
+  is_relay: boolean;
+  uses_command: boolean;
+  uses_endpoint: boolean;
+}
+
+export interface ChannelDriverInfo {
+  driver: string;
+  label: string;
+  description: string;
+  default_endpoint: string;
+}
+
+export interface CapabilitiesSnapshot {
+  agent_kinds: AgentCapabilities[];
+  channel_drivers: ChannelDriverInfo[];
 }
 
 export interface SessionView {
@@ -108,8 +129,14 @@ export interface DispatchResponse {
   error: string;
 }
 
+export type NoemaEvent =
+  | { type: "hello"; data: StatusSnapshot }
+  | { type: "status"; data: StatusSnapshot }
+  | { type: "log"; data: LogEntry }
+  | { type: "dispatch"; data: DispatchResponse };
+
 const API_BASE = "/api/v1";
-const TOKEN_STORAGE_KEY = "noema.api_token";
+const TOKEN_KEY = "noema.api_token";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -121,7 +148,7 @@ export class ApiError extends Error {
 
 export function getApiToken(): string {
   try {
-    return window.localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+    return window.localStorage.getItem(TOKEN_KEY) ?? "";
   } catch {
     return "";
   }
@@ -130,13 +157,10 @@ export function getApiToken(): string {
 export function setApiToken(token: string): void {
   try {
     const trimmed = token.trim();
-    if (trimmed) {
-      window.localStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
-    } else {
-      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
+    if (trimmed) window.localStorage.setItem(TOKEN_KEY, trimmed);
+    else window.localStorage.removeItem(TOKEN_KEY);
   } catch {
-    // Ignore storage quota / privacy mode errors.
+    // Ignore storage errors in restricted contexts.
   }
 }
 
@@ -145,7 +169,7 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-async function extractError(res: Response, path: string): Promise<ApiError> {
+async function parseError(res: Response, path: string): Promise<ApiError> {
   try {
     const body = (await res.json()) as { error?: string; message?: string };
     const detail = body.message ? `${body.error ?? "error"}: ${body.message}` : (body.error ?? `HTTP ${res.status}`);
@@ -160,9 +184,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { "Content-Type": "application/json", ...authHeaders(), ...(init?.headers ?? {}) },
   });
-  if (!res.ok) {
-    throw await extractError(res, path);
-  }
+  if (!res.ok) throw await parseError(res, path);
   return (await res.json()) as T;
 }
 
@@ -171,16 +193,8 @@ async function requestVoid(path: string, init?: RequestInit): Promise<void> {
     ...init,
     headers: { "Content-Type": "application/json", ...authHeaders(), ...(init?.headers ?? {}) },
   });
-  if (!res.ok) {
-    throw await extractError(res, path);
-  }
+  if (!res.ok) throw await parseError(res, path);
 }
-
-export type NoemaEvent =
-  | { type: "hello"; data: StatusSnapshot }
-  | { type: "status"; data: StatusSnapshot }
-  | { type: "log"; data: LogEntry }
-  | { type: "dispatch"; data: DispatchResponse };
 
 export function eventsWsUrl(): string {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -191,9 +205,8 @@ export function eventsWsUrl(): string {
 
 export const noemaApi = {
   health: () => requestJson<HealthResponse>("/health"),
+  capabilities: () => requestJson<CapabilitiesSnapshot>("/capabilities"),
   status: () => requestJson<StatusSnapshot>("/status"),
-  runtimeChannels: () => requestJson<ChannelRuntimeState[]>("/runtime/channels"),
-
   channels: () => requestJson<ChannelConfig[]>("/channels"),
   createChannel: (payload: Partial<ChannelConfig>) =>
     requestJson<ChannelConfig>("/channels", { method: "POST", body: JSON.stringify(payload) }),
@@ -204,7 +217,6 @@ export const noemaApi = {
     }),
   deleteChannel: (id: string) =>
     requestVoid(`/channels/${encodeURIComponent(id)}`, { method: "DELETE" }),
-
   agents: () => requestJson<AgentConfig[]>("/agents"),
   createAgent: (payload: Partial<AgentConfig>) =>
     requestJson<AgentConfig>("/agents", { method: "POST", body: JSON.stringify(payload) }),
@@ -215,9 +227,6 @@ export const noemaApi = {
     }),
   deleteAgent: (id: string) =>
     requestVoid(`/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
-
-  bindings: () => requestJson<BindingView[]>("/bindings"),
-
   getPersona: (agentId: string) =>
     requestJson<PersonaDocument>(`/agents/${encodeURIComponent(agentId)}/persona`),
   putPersona: (agentId: string, content: string) =>
@@ -225,12 +234,10 @@ export const noemaApi = {
       method: "PUT",
       body: JSON.stringify({ agent_id: agentId, path: "", content }),
     }),
-
   sessions: () => requestJson<SessionView[]>("/sessions"),
   deleteSession: (key: string) =>
     requestVoid(`/sessions/${encodeURIComponent(key)}`, { method: "DELETE" }),
-
-  logs: (after = 0, limit = 150, level = "all") => {
+  logs: (after = 0, limit = 200, level = "all") => {
     const qs = new URLSearchParams();
     if (after > 0) qs.set("after", String(after));
     qs.set("limit", String(limit));
@@ -238,7 +245,6 @@ export const noemaApi = {
     return requestJson<LogEntry[]>(`/logs?${qs.toString()}`);
   },
   clearLogs: () => requestVoid("/logs", { method: "DELETE" }),
-
   dispatch: (payload: DispatchRequest) =>
     requestJson<DispatchResponse>("/messages/dispatch", {
       method: "POST",
