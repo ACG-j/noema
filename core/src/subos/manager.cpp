@@ -9,15 +9,69 @@ namespace noema::subos {
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
 
+std::string resolve_xlings_bin(std::string_view preferred) {
+    std::string_view name = preferred.empty() ? std::string_view{"xlings"} : preferred;
+    if (noema::process::find_executable(name).has_value()) {
+        return std::string{name};
+    }
+    if (name == "xlings") {
+#ifdef _WIN32
+        const char* home = std::getenv("USERPROFILE");
+        const char* bin_name = "xlings.exe";
+#else
+        const char* home = std::getenv("HOME");
+        const char* bin_name = "xlings";
+#endif
+        if (home && *home != '\0') {
+            std::filesystem::path candidate = std::filesystem::path{home} / ".xlings" / "bin" / bin_name;
+            std::error_code ec;
+            if (std::filesystem::exists(candidate, ec)) {
+                return candidate.string();
+            }
+        }
+    }
+    return std::string{name};
+}
+
+noema::process::RunSpec wrap_exec_spec(
+    std::string_view subos_name,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args,
+    std::string_view xlings_bin,
+    std::optional<std::filesystem::path> working_dir) {
+    std::vector<std::string> args;
+    args.reserve(inner_args.size() + 5);
+    args.emplace_back("subos");
+    args.emplace_back("exec");
+    args.emplace_back(subos_name);
+    args.emplace_back("--");
+    args.emplace_back(inner_command);
+    for (const auto& item : inner_args) {
+        args.push_back(item);
+    }
+    return noema::process::RunSpec{
+        .executable = xlings_bin.empty() ? std::string{"xlings"} : std::string{xlings_bin},
+        .args = std::move(args),
+        .working_dir = std::move(working_dir),
+    };
+}
+
+noema::process::RunSpec resolve_run_spec(noema::process::RunSpec spec) {
+    if (spec.executable == "xlings") {
+        spec.executable = resolve_xlings_bin(spec.executable);
+    }
+    return spec;
+}
+
 Manager::Manager(std::string xlings_bin) : xlings_bin_(std::move(xlings_bin)) {}
 
 bool Manager::is_available() const {
-    return noema::process::find_executable(xlings_bin_).has_value();
+    return noema::process::find_executable(resolve_xlings_bin(xlings_bin_)).has_value();
 }
 
 std::expected<std::string, std::string> Manager::version() const {
     auto res = noema::process::run_capture(noema::process::RunSpec{
-        .executable = xlings_bin_,
+        .executable = resolve_xlings_bin(xlings_bin_),
         .args = {"--version"},
     });
     if (!res) {
@@ -35,7 +89,7 @@ std::expected<std::string, std::string> Manager::version() const {
 
 std::expected<std::string, std::string> Manager::list_raw_json(const std::filesystem::path& project_dir) const {
     auto res = noema::process::run_capture(noema::process::RunSpec{
-        .executable = xlings_bin_,
+        .executable = resolve_xlings_bin(xlings_bin_),
         .args = {"subos", "list", "--json"},
         .working_dir = project_dir,
     });
@@ -53,21 +107,7 @@ noema::process::RunSpec Manager::build_exec_spec(
     std::string_view inner_command,
     const std::vector<std::string>& inner_args,
     const std::filesystem::path& project_dir) const {
-    std::vector<std::string> args;
-    args.reserve(inner_args.size() + 5);
-    args.emplace_back("subos");
-    args.emplace_back("exec");
-    args.emplace_back(subos_name);
-    args.emplace_back("--");
-    args.emplace_back(inner_command);
-    for (const auto& item : inner_args) {
-        args.push_back(item);
-    }
-    return noema::process::RunSpec{
-        .executable = xlings_bin_,
-        .args = std::move(args),
-        .working_dir = project_dir,
-    };
+    return wrap_exec_spec(subos_name, inner_command, inner_args, xlings_bin_, project_dir);
 }
 
 std::expected<noema::process::RunResult, std::string> Manager::exec_capture(
@@ -75,7 +115,8 @@ std::expected<noema::process::RunResult, std::string> Manager::exec_capture(
     std::string_view inner_command,
     const std::vector<std::string>& inner_args,
     const std::filesystem::path& project_dir) const {
-    return noema::process::run_capture(build_exec_spec(subos_name, inner_command, inner_args, project_dir));
+    return noema::process::run_capture(
+        resolve_run_spec(build_exec_spec(subos_name, inner_command, inner_args, project_dir)));
 }
 
 std::uint16_t Manager::allocate_local_port(std::uint16_t start_port) const {

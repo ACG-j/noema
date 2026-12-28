@@ -11,6 +11,17 @@ struct SubOsSpec {
     std::string sandbox{"private"};
 };
 
+[[nodiscard]] std::string resolve_xlings_bin(std::string_view preferred = "xlings");
+
+[[nodiscard]] noema::process::RunSpec wrap_exec_spec(
+    std::string_view subos_name,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args,
+    std::string_view xlings_bin = "xlings",
+    std::optional<std::filesystem::path> working_dir = std::nullopt);
+
+[[nodiscard]] noema::process::RunSpec resolve_run_spec(noema::process::RunSpec spec);
+
 class Manager {
 public:
     explicit Manager(std::string xlings_bin = "xlings");

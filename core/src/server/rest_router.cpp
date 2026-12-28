@@ -323,7 +323,7 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
         if (request.method != "GET") return error_response(405, "method_not_allowed");
         noema::subos::Manager mgr;
         auto raw = mgr.list_raw_json();
-        if (!raw) return error_response(503, "xlings_unavailable");
+        if (!raw) return error_response(503, "xlings_unavailable", raw.error());
         return json_response(200, std::move(*raw));
     }
     if (resource == "logs") {

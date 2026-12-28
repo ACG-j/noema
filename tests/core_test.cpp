@@ -149,3 +149,28 @@ UTest restful_v1_control_plane{"RESTful /api/v1 endpoints support CRUD and OneBo
     auto missing = srv.handle_http_request({.method = "GET", .target = "/api/v1/channels/qq_1"});
     expect(eq(missing.status, 404u));
 }};
+
+UTest subos_wrap_and_resolve{"noema.subos wraps exec specs and resolves fallback xlings path", tag{"subos"}, [] {
+    auto spec = noema::subos::wrap_exec_spec("noema-agent", "dsh", {"--profile", "acp"});
+    expect(eq(spec.executable, std::string{"xlings"}));
+    expect(fatal(spec.args.size() == 7u));
+    expect(eq(spec.args[0], std::string{"subos"}));
+    expect(eq(spec.args[1], std::string{"exec"}));
+    expect(eq(spec.args[2], std::string{"noema-agent"}));
+    expect(eq(spec.args[3], std::string{"--"}));
+    expect(eq(spec.args[4], std::string{"dsh"}));
+    expect(eq(spec.args[5], std::string{"--profile"}));
+    expect(eq(spec.args[6], std::string{"acp"}));
+
+    auto custom = noema::subos::resolve_run_spec(noema::process::RunSpec{
+        .executable = "my-custom-bin",
+        .args = {"--flag"},
+    });
+    expect(eq(custom.executable, std::string{"my-custom-bin"}));
+
+    auto resolved_xlings = noema::subos::resolve_xlings_bin("xlings");
+    expect(!resolved_xlings.empty());
+
+    auto resolved_spec = noema::subos::resolve_run_spec(spec);
+    expect(eq(resolved_spec.executable, resolved_xlings));
+}};

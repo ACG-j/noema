@@ -3,6 +3,7 @@ module noema.agent;
 import std;
 import noema.model;
 import noema.process;
+import noema.subos;
 
 namespace noema::agent::detail {
 
@@ -68,9 +69,7 @@ public:
             config_.args.empty() ? std::vector<std::string>{"--profile", "acp"} : config_.args;
 
         if (!config_.subos_name.empty()) {
-            std::vector<std::string> wrapped{"subos", "exec", config_.subos_name, "--", bin};
-            wrapped.insert(wrapped.end(), args.begin(), args.end());
-            return noema::process::RunSpec{.executable = "xlings", .args = std::move(wrapped)};
+            return noema::subos::wrap_exec_spec(config_.subos_name, bin, args);
         }
         return noema::process::RunSpec{.executable = std::move(bin), .args = std::move(args)};
     }
@@ -93,6 +92,29 @@ private:
             child_.reset();
         }
         active_sessions_.clear();
+        session_cwd_.clear();
+    }
+
+    std::expected<std::string, std::string> resolve_session_cwd_locked() const {
+        if (config_.subos_name.empty()) {
+            return std::filesystem::current_path().string();
+        }
+        auto res = noema::subos::Manager{}.exec_capture(config_.subos_name, "pwd", {});
+        if (!res) {
+            return std::unexpected("failed to probe subos cwd for '" + config_.subos_name + "': " + res.error());
+        }
+        if (res->exit_code != 0) {
+            return std::unexpected("subos pwd failed for '" + config_.subos_name +
+                                   "' (exit " + std::to_string(res->exit_code) + "): " + res->stderr_text);
+        }
+        std::string out = std::move(res->stdout_text);
+        while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) {
+            out.pop_back();
+        }
+        if (out.empty()) {
+            return std::unexpected("subos pwd returned empty path for '" + config_.subos_name + "'");
+        }
+        return out;
     }
 
     std::expected<void, std::string> ensure_started_locked(const InvokeContext& ctx) {
@@ -101,7 +123,7 @@ private:
         }
         reset_process_locked();
 
-        auto spawned = noema::process::ChildProcess::spawn(build_command(ctx));
+        auto spawned = noema::process::ChildProcess::spawn(noema::subos::resolve_run_spec(build_command(ctx)));
         if (!spawned) {
             return std::unexpected(spawned.error());
         }
@@ -124,6 +146,12 @@ private:
             }
             return std::unexpected(init_res.error());
         }
+        auto cwd = resolve_session_cwd_locked();
+        if (!cwd) {
+            reset_process_locked();
+            return std::unexpected(cwd.error());
+        }
+        session_cwd_ = std::move(*cwd);
         return {};
     }
 
@@ -164,10 +192,15 @@ private:
             auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
             auto line = child_->read_stdout_line(rem);
             if (!line) {
+                std::string err = line.error();
                 if (child_ && !child_->running()) {
+                    auto tail = child_->stderr_tail();
                     reset_process_locked();
+                    if (!tail.empty()) {
+                        err += " (stderr: " + tail + ")";
+                    }
                 }
-                return std::unexpected(line.error());
+                return std::unexpected(std::move(err));
             }
 
             auto frame = detail::decode_dsh_rpc_line(*line);
@@ -237,8 +270,7 @@ private:
             return std::unexpected(started.error());
         }
 
-        std::string cwd = std::filesystem::current_path().string();
-        auto session = ensure_session_locked(ctx, cwd);
+        auto session = ensure_session_locked(ctx, session_cwd_);
         if (!session) {
             return std::unexpected(session.error());
         }
@@ -281,6 +313,7 @@ private:
     std::mutex mutex_{};
     std::unique_ptr<noema::process::ChildProcess> child_{};
     std::unordered_set<std::string> active_sessions_{};
+    std::string session_cwd_{};
     std::int64_t next_id_{1};
 };
 

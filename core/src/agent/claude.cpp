@@ -3,6 +3,7 @@ module noema.agent;
 import std;
 import noema.model;
 import noema.process;
+import noema.subos;
 import mcpplibs.mwrap.glaze;
 
 namespace noema::agent {
@@ -84,15 +85,13 @@ public:
         }
         std::string bin = config_.command.empty() ? "claude" : config_.command;
         if (!config_.subos_name.empty()) {
-            std::vector<std::string> wrapped{"subos", "exec", config_.subos_name, "--", bin};
-            wrapped.insert(wrapped.end(), args.begin(), args.end());
-            return noema::process::RunSpec{.executable = "xlings", .args = std::move(wrapped)};
+            return noema::subos::wrap_exec_spec(config_.subos_name, bin, args);
         }
         return noema::process::RunSpec{.executable = std::move(bin), .args = std::move(args)};
     }
 
     std::expected<InvokeReply, std::string> invoke(const InvokeContext& ctx) override {
-        auto res = noema::process::run_capture(build_command(ctx));
+        auto res = noema::process::run_capture(noema::subos::resolve_run_spec(build_command(ctx)));
         if (!res) {
             return std::unexpected(res.error());
         }
