@@ -1,7 +1,10 @@
 import "./style.css";
 import {
+  ApiError,
   eventsWsUrl,
+  getApiToken,
   noemaApi,
+  setApiToken,
   type AgentConfig,
   type ChannelConfig,
   type ChannelRuntimeState,
@@ -31,6 +34,8 @@ let agentsData: AgentConfig[] = [];
 let sessionsData: SessionView[] = [];
 let logsData: LogEntry[] = [];
 let connError: string | null = null;
+let authRequired = false;
+let showTokenBar = false;
 let banner: { kind: "ok" | "err"; text: string } | null = null;
 let wsConnected = false;
 let wsSocket: WebSocket | null = null;
@@ -88,8 +93,15 @@ async function refreshAll(): Promise<void> {
     sessionsData = sessions;
     logsData = logs;
     connError = null;
+    authRequired = false;
   } catch (err) {
-    connError = errorMessage(err);
+    if (err instanceof ApiError && err.status === 401) {
+      authRequired = true;
+      showTokenBar = true;
+      connError = "控制面已启用鉴权，请输入 api_token";
+    } else {
+      connError = errorMessage(err);
+    }
   }
   render();
 }
@@ -131,9 +143,20 @@ function render(): void {
         </div>
         <div class="row-actions">
           ${healthBadge}
+          <button id="token-btn" type="button" class="btn-ghost">${getApiToken() ? "Token · 已配置" : "Token"}</button>
           <button id="refresh-btn" type="button" class="btn-ghost">刷新</button>
         </div>
       </header>
+
+      ${showTokenBar || authRequired ? `
+        <form id="token-form" class="banner" style="gap:8px;align-items:center;">
+          <span>API Token：</span>
+          <input id="token-input" type="password" value="${escapeHtml(getApiToken())}" placeholder="留空表示无鉴权" style="flex:1;max-width:340px;" />
+          <button type="submit" class="btn-sm">保存并重连</button>
+          <button type="button" class="btn-ghost btn-sm" id="token-clear">清除</button>
+          ${authRequired ? "" : `<button type="button" class="btn-ghost btn-sm" id="token-close">收起</button>`}
+        </form>
+      ` : ""}
 
       ${connError ? `<div class="banner err"><strong>后端连接失败：</strong>${escapeHtml(connError)}</div>` : ""}
       ${banner ? `<div class="banner ${banner.kind}"><span>${escapeHtml(banner.text)}</span><button type="button" class="btn-ghost btn-sm" id="banner-close">×</button></div>` : ""}
@@ -158,6 +181,27 @@ function render(): void {
   `;
 
   root.querySelector<HTMLButtonElement>("#refresh-btn")?.addEventListener("click", () => void refreshAll());
+  root.querySelector<HTMLButtonElement>("#token-btn")?.addEventListener("click", () => {
+    showTokenBar = !showTokenBar;
+    render();
+  });
+  root.querySelector<HTMLButtonElement>("#token-close")?.addEventListener("click", () => {
+    showTokenBar = false;
+    render();
+  });
+  root.querySelector<HTMLButtonElement>("#token-clear")?.addEventListener("click", () => {
+    setApiToken("");
+    reconnectWsNow();
+    void refreshAll();
+  });
+  root.querySelector<HTMLFormElement>("#token-form")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const input = root.querySelector<HTMLInputElement>("#token-input");
+    setApiToken(input?.value ?? "");
+    showTokenBar = false;
+    reconnectWsNow();
+    void refreshAll();
+  });
   root.querySelector<HTMLButtonElement>("#banner-close")?.addEventListener("click", () => {
     banner = null;
     render();
@@ -218,7 +262,23 @@ function handleEvent(evt: NoemaEvent): void {
   }
 }
 
+function reconnectWsNow(): void {
+  authRequired = false;
+  if (wsRetryTimer !== null) {
+    window.clearTimeout(wsRetryTimer);
+    wsRetryTimer = null;
+  }
+  if (wsSocket) {
+    const old = wsSocket;
+    wsSocket = null;
+    old.close();
+  }
+  wsRetryMs = 1000;
+  connectEventsWs();
+}
+
 function connectEventsWs(): void {
+  if (authRequired) return;
   if (wsSocket && (wsSocket.readyState === WebSocket.OPEN || wsSocket.readyState === WebSocket.CONNECTING)) {
     return;
   }
@@ -245,6 +305,7 @@ function connectEventsWs(): void {
     if (wsSocket === socket) wsSocket = null;
     wsConnected = false;
     if (canLiveRerender()) render();
+    if (authRequired) return;
     if (wsRetryTimer !== null) window.clearTimeout(wsRetryTimer);
     const delay = wsRetryMs;
     wsRetryMs = Math.min(wsRetryMs * 2, 10000);

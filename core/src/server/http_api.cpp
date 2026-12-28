@@ -29,12 +29,16 @@ using tcp = net::ip::tcp;
 namespace {
 
 using RequestHandler = std::function<HttpResponseData(const HttpRequestData&)>;
-using UpgradeHandler = std::function<void(tcp::socket, http::request<http::string_body>)>;
+using UpgradeHandler = std::function<bool(tcp::socket&, http::request<http::string_body>&, std::string_view query)>;
+using AuthCheck = std::function<bool(const HttpRequestData&, std::string_view query)>;
 
 class HttpSession final : public std::enable_shared_from_this<HttpSession> {
 public:
-    HttpSession(tcp::socket socket, RequestHandler handler, UpgradeHandler on_upgrade)
-        : stream_(std::move(socket)), handler_(std::move(handler)), on_upgrade_(std::move(on_upgrade)) {}
+    HttpSession(tcp::socket socket, RequestHandler handler, UpgradeHandler on_upgrade, AuthCheck auth_check)
+        : stream_(std::move(socket)),
+          handler_(std::move(handler)),
+          on_upgrade_(std::move(on_upgrade)),
+          auth_check_(std::move(auth_check)) {}
 
     void run() {
         stream_.expires_after(std::chrono::seconds(30));
@@ -51,18 +55,39 @@ private:
             return;
         }
 
+        std::string auth_hdr;
+        if (auto it = req_.find(http::field::authorization); it != req_.end()) {
+            auth_hdr = std::string{it->value()};
+        }
+        std::string origin_hdr;
+        if (auto it = req_.find(http::field::origin); it != req_.end()) {
+            origin_hdr = std::string{it->value()};
+        }
+
         auto match = parse_request_target(req_.target());
         if (on_upgrade_ && match.segments.size() == 3 && match.segments[0] == "api" &&
             match.segments[1] == "v1" && match.segments[2] == "events" &&
             req_.method() == http::verb::get && websocket::is_upgrade(req_)) {
-            on_upgrade_(stream_.release_socket(), std::move(req_));
-            return;
+            HttpRequestData auth_req{
+                .method = std::string{req_.method_string()},
+                .target = std::string{req_.target()},
+                .authorization = auth_hdr,
+                .origin = origin_hdr,
+            };
+            if (!auth_check_ || auth_check_(auth_req, match.query)) {
+                auto sock = stream_.release_socket();
+                if (on_upgrade_(sock, req_, match.query)) {
+                    return;
+                }
+            }
         }
 
         auto reply = handler_(HttpRequestData{
             .method = std::string{req_.method_string()},
             .target = std::string{req_.target()},
             .body = std::move(req_.body()),
+            .authorization = std::move(auth_hdr),
+            .origin = std::move(origin_hdr),
         });
 
         res_.result(static_cast<http::status>(reply.status));
@@ -71,9 +96,14 @@ private:
         if (!reply.body.empty()) {
             res_.set(http::field::content_type, reply.content_type);
         }
-        res_.set(http::field::access_control_allow_origin, "*");
-        res_.set(http::field::access_control_allow_methods, "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-        res_.set(http::field::access_control_allow_headers, "Content-Type, Authorization");
+        if (reply.allow_origin.has_value()) {
+            res_.set(http::field::access_control_allow_origin, *reply.allow_origin);
+            if (*reply.allow_origin != "*") {
+                res_.set(http::field::vary, "Origin");
+            }
+            res_.set(http::field::access_control_allow_methods, "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+            res_.set(http::field::access_control_allow_headers, "Content-Type, Authorization");
+        }
         res_.keep_alive(false);
         res_.body() = std::move(reply.body);
         res_.prepare_payload();
@@ -96,17 +126,19 @@ private:
     http::response<http::string_body> res_{};
     RequestHandler handler_;
     UpgradeHandler on_upgrade_;
+    AuthCheck auth_check_;
 };
 
 }  // namespace
 
 class ControlServer::Listener final : public std::enable_shared_from_this<Listener> {
 public:
-    Listener(net::io_context& io, RequestHandler handler, UpgradeHandler on_upgrade)
+    Listener(net::io_context& io, RequestHandler handler, UpgradeHandler on_upgrade, AuthCheck auth_check)
         : strand_(net::make_strand(io)),
           acceptor_(strand_),
           handler_(std::move(handler)),
-          on_upgrade_(std::move(on_upgrade)) {}
+          on_upgrade_(std::move(on_upgrade)),
+          auth_check_(std::move(auth_check)) {}
 
     std::expected<std::uint16_t, std::string> open_and_listen(std::string_view host, std::uint16_t port) {
         beast::error_code ec;
@@ -171,7 +203,7 @@ private:
             return;
         }
         if (!ec) {
-            std::make_shared<HttpSession>(std::move(socket), handler_, on_upgrade_)->run();
+            std::make_shared<HttpSession>(std::move(socket), handler_, on_upgrade_, auth_check_)->run();
         }
         do_accept();
     }
@@ -180,6 +212,7 @@ private:
     tcp::acceptor acceptor_;
     RequestHandler handler_;
     UpgradeHandler on_upgrade_;
+    AuthCheck auth_check_;
     bool stopped_{false};
 };
 
@@ -246,41 +279,42 @@ noema::model::StatusSnapshot ControlServer::snapshot() const {
 
 HttpResponseData ControlServer::handle_http_request(const HttpRequestData& request) {
     auto match = parse_request_target(request.target);
+    auto cors_origin = resolve_cors_origin(request.origin);
 
+    HttpResponseData resp{};
     if (match.segments.size() >= 2 && match.segments[0] == "api" && match.segments[1] == "v1") {
-        return route_v1_api(request, match);
-    }
-    if (!match.segments.empty() && match.segments[0] == "api") {
-        return HttpResponseData{
+        resp = route_v1_api(request, match);
+    } else if (!match.segments.empty() && match.segments[0] == "api") {
+        resp = HttpResponseData{
             .status = 404,
             .content_type = "application/json; charset=utf-8",
             .body = R"({"error":"unknown_api_version","hint":"use /api/v1/*"})",
         };
-    }
-
-    if (request.method != "GET") {
-        return HttpResponseData{
+    } else if (request.method != "GET") {
+        resp = HttpResponseData{
             .status = 405,
             .content_type = "application/json; charset=utf-8",
             .body = R"({"error":"method_not_allowed"})",
         };
+    } else {
+        std::string web_dist_dir;
+        {
+            std::scoped_lock lock{mutex_};
+            web_dist_dir = config_.web_dist_dir;
+        }
+        auto asset = load_static_asset(web_dist_dir, request.target);
+        if (!asset) {
+            resp = HttpResponseData{
+                .status = 404,
+                .content_type = "text/plain; charset=utf-8",
+                .body = "Web UI not built yet. Run `pnpm build` inside apps/web.",
+            };
+        } else {
+            resp = std::move(*asset);
+        }
     }
-
-    std::string web_dist_dir;
-    {
-        std::scoped_lock lock{mutex_};
-        web_dist_dir = config_.web_dist_dir;
-    }
-
-    auto asset = load_static_asset(web_dist_dir, request.target);
-    if (!asset) {
-        return HttpResponseData{
-            .status = 404,
-            .content_type = "text/plain; charset=utf-8",
-            .body = "Web UI not built yet. Run `pnpm build` inside apps/web.",
-        };
-    }
-    return std::move(*asset);
+    resp.allow_origin = std::move(cors_origin);
+    return resp;
 }
 
 std::expected<std::uint16_t, std::string> ControlServer::start_async(net::io_context& io) {
@@ -297,9 +331,13 @@ std::expected<std::uint16_t, std::string> ControlServer::start_async(net::io_con
     auto listener = std::make_shared<Listener>(
         io,
         [this](const HttpRequestData& req) { return this->handle_http_request(req); },
-        [this, events = events_](tcp::socket sock, http::request<http::string_body> req) {
+        [this, events = events_](tcp::socket& sock, http::request<http::string_body>& req, std::string_view) {
             auto snap_json = noema::model::to_json(this->snapshot()).value_or("{}");
             detail::accept_event_ws(events, std::move(sock), std::move(req), std::move(snap_json));
+            return true;
+        },
+        [this](const HttpRequestData& req, std::string_view query) {
+            return this->is_authorized(req, query);
         });
 
     auto bound_port = listener->open_and_listen(host, port);

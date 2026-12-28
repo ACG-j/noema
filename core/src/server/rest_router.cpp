@@ -312,6 +312,9 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
         if (request.method != "GET") return error_response(405, "method_not_allowed");
         return json_response(200, R"({"ok":true,"service":"noema","version":"0.1.0"})");
     }
+    if (!is_authorized(request, match.query)) {
+        return error_response(401, "unauthorized", "valid Bearer token or ?token= required");
+    }
     if (resource == "status" && segs.size() == 3) {
         if (request.method != "GET") return error_response(405, "method_not_allowed");
         return from_json_expected(noema::model::to_json(snapshot()));

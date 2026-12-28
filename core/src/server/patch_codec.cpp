@@ -74,6 +74,7 @@ std::expected<noema::model::ChannelConfig, std::string> patch_channel_json(
         !apply_string(obj, "subos_name", out.subos_name) ||
         !apply_string(obj, "endpoint", out.endpoint) ||
         !apply_string(obj, "access_token", out.access_token) ||
+        !apply_string(obj, "tls_ca_file", out.tls_ca_file) ||
         !apply_bool(obj, "enabled", out.enabled) ||
         !apply_bool(obj, "require_mention_in_group", out.require_mention_in_group) ||
         !apply_string_vec(obj, "allow_groups", out.allow_groups) ||

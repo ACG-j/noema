@@ -16,7 +16,8 @@ namespace {
 bool same_channel_transport(const noema::model::ChannelConfig& a, const noema::model::ChannelConfig& b) {
     return a.id == b.id && a.protocol == b.protocol && a.driver == b.driver &&
            a.subos_name == b.subos_name && a.endpoint == b.endpoint &&
-           a.access_token == b.access_token && a.enabled == b.enabled;
+           a.access_token == b.access_token && a.tls_ca_file == b.tls_ca_file &&
+           a.enabled == b.enabled;
 }
 
 bool same_forward_spec(const noema::model::AgentConfig& a, const noema::model::AgentConfig& b) {
@@ -29,9 +30,6 @@ std::expected<void, std::string> validate_ws_url(std::string_view endpoint, std:
     auto ep = noema::channel::parse_ws_endpoint(endpoint);
     if (!ep) {
         return std::unexpected(std::string{owner_label} + ": " + ep.error());
-    }
-    if (ep->tls) {
-        return std::unexpected(std::string{owner_label} + ": wss:// TLS transport is not enabled yet");
     }
     return {};
 }

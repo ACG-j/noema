@@ -11,12 +11,15 @@ struct HttpRequestData {
     std::string method{"GET"};
     std::string target{"/"};
     std::string body{};
+    std::string authorization{};
+    std::string origin{};
 };
 
 struct HttpResponseData {
     unsigned int status{200};
     std::string content_type{"application/json; charset=utf-8"};
     std::string body{};
+    std::optional<std::string> allow_origin{};
 };
 
 struct RouteMatch {
@@ -94,6 +97,8 @@ public:
 private:
     class Listener;
 
+    [[nodiscard]] bool is_authorized(const HttpRequestData& request, std::string_view query) const;
+    [[nodiscard]] std::optional<std::string> resolve_cors_origin(std::string_view origin) const;
     [[nodiscard]] noema::model::StatusSnapshot snapshot_locked() const;
     void emit_status_locked();
     void broadcast_log(const noema::model::LogEntry& entry);

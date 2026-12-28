@@ -3,6 +3,8 @@
   "listen_port": 8787,
   "web_dist_dir": "apps/web/dist",
   "personas_dir": "config/personas",
+  "api_token": "",
+  "cors_origins": [],
   "channels": [
     {
       "id": "qq_deepsuki",

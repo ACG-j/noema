@@ -109,21 +109,56 @@ export interface DispatchResponse {
 }
 
 const API_BASE = "/api/v1";
+const TOKEN_STORAGE_KEY = "noema.api_token";
 
-async function extractError(res: Response, path: string): Promise<Error> {
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function getApiToken(): string {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setApiToken(token: string): void {
+  try {
+    const trimmed = token.trim();
+    if (trimmed) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+function authHeaders(): Record<string, string> {
+  const token = getApiToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function extractError(res: Response, path: string): Promise<ApiError> {
   try {
     const body = (await res.json()) as { error?: string; message?: string };
     const detail = body.message ? `${body.error ?? "error"}: ${body.message}` : (body.error ?? `HTTP ${res.status}`);
-    return new Error(detail);
+    return new ApiError(res.status, detail);
   } catch {
-    return new Error(`HTTP ${res.status}: ${API_BASE}${path}`);
+    return new ApiError(res.status, `HTTP ${res.status}: ${API_BASE}${path}`);
   }
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
+    headers: { "Content-Type": "application/json", ...authHeaders(), ...(init?.headers ?? {}) },
   });
   if (!res.ok) {
     throw await extractError(res, path);
@@ -133,8 +168,8 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 async function requestVoid(path: string, init?: RequestInit): Promise<void> {
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
+    headers: { "Content-Type": "application/json", ...authHeaders(), ...(init?.headers ?? {}) },
   });
   if (!res.ok) {
     throw await extractError(res, path);
@@ -149,7 +184,9 @@ export type NoemaEvent =
 
 export function eventsWsUrl(): string {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}${API_BASE}/events`;
+  const token = getApiToken();
+  const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+  return `${proto}//${window.location.host}${API_BASE}/events${qs}`;
 }
 
 export const noemaApi = {

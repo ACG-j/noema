@@ -20,6 +20,13 @@ source  = "index+compat@9.1.0"
 hash    = "fnv1a:b6cb2e4fbc484494"
 targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
 
+[package."compat.openssl"]
+namespace = "compat"
+version = "3.5.10"
+source  = "index+compat@3.5.10"
+hash    = "fnv1a:cbdb1c664c899528"
+targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
+
 [package."mcpp.plugins"]
 namespace = "mcpp"
 version = "0.29.0"
@@ -87,5 +94,12 @@ namespace = "mcpplibs.mwrap"
 version = "1.92.0"
 source  = "index+mcpplibs.mwrap@1.92.0"
 hash    = "fnv1a:8accaff9e0a5f8ac"
+targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
+
+[package."mcpplibs.mwrap.openssl"]
+namespace = "mcpplibs.mwrap"
+version = "3.5.10"
+source  = "index+mcpplibs.mwrap@3.5.10"
+hash    = "fnv1a:72eeff62c066a35a"
 targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
 

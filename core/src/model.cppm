@@ -11,6 +11,7 @@ struct ChannelConfig {
     std::string subos_name{};
     std::string endpoint{};
     std::string access_token{};
+    std::string tls_ca_file{};
     bool enabled{true};
     bool require_mention_in_group{false};
     std::vector<std::string> allow_groups{};
@@ -42,6 +43,8 @@ struct AppConfig {
     std::string web_dist_dir{"apps/web/dist"};
     std::string personas_dir{"config/personas"};
     std::string sessions_file{};
+    std::string api_token{};
+    std::vector<std::string> cors_origins{};
     std::vector<ChannelConfig> channels{};
     std::vector<AgentConfig> agents{};
 };

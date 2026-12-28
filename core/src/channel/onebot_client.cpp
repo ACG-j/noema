@@ -2,6 +2,7 @@ module noema.channel;
 
 import std;
 import noema.model;
+import :tls;
 import mcpplibs.mwrap.boost.asio;
 import mcpplibs.mwrap.boost.beast;
 
@@ -12,6 +13,9 @@ namespace beast = boost::beast;
 namespace http = beast::http;
 namespace websocket = beast::websocket;
 using tcp = net::ip::tcp;
+
+using PlainWs = websocket::stream<beast::tcp_stream>;
+using TlsWs = websocket::stream<tls::TlsTcpStream>;
 
 class OneBotClient::Session final : public std::enable_shared_from_this<Session> {
 public:
@@ -62,15 +66,28 @@ public:
             self->reconnect_timer_.cancel();
             self->resolver_.cancel();
             self->set_connected(false, "stopped");
-            if (self->ws_) {
+            if (self->has_ws()) {
                 beast::error_code ec;
-                beast::get_lowest_layer(*self->ws_).cancel();
-                beast::get_lowest_layer(*self->ws_).socket().close(ec);
+                self->with_ws([&](auto& ws) {
+                    beast::get_lowest_layer(ws).cancel();
+                    beast::get_lowest_layer(ws).socket().close(ec);
+                });
             }
         });
     }
 
 private:
+    bool has_ws() const noexcept { return plain_ws_ != nullptr || tls_ws_ != nullptr; }
+
+    template <class Fn>
+    void with_ws(Fn&& fn) {
+        if (plain_ws_) {
+            fn(*plain_ws_);
+        } else if (tls_ws_) {
+            fn(*tls_ws_);
+        }
+    }
+
     void set_connected(bool state, std::string reason) {
         bool prev = connected_.exchange(state, std::memory_order_acq_rel);
         if (prev != state && on_status_) {
@@ -80,8 +97,20 @@ private:
 
     void begin_connect() {
         if (stopped_) return;
-        ws_ = std::make_unique<websocket::stream<beast::tcp_stream>>(strand_);
+        plain_ws_.reset();
+        tls_ws_.reset();
         writing_ = false;
+
+        if (endpoint_.tls) {
+            tls_ws_ = std::make_unique<TlsWs>(strand_);
+            auto init = tls_ws_->next_layer().init_client(endpoint_.host, config_.tls_ca_file);
+            if (!init) {
+                schedule_reconnect(init.error());
+                return;
+            }
+        } else {
+            plain_ws_ = std::make_unique<PlainWs>(strand_);
+        }
 
         resolver_.async_resolve(
             endpoint_.host,
@@ -97,12 +126,14 @@ private:
             schedule_reconnect("resolve failed: " + ec.message());
             return;
         }
-        beast::get_lowest_layer(*ws_).expires_after(std::chrono::seconds(10));
-        beast::get_lowest_layer(*ws_).async_connect(
-            results,
-            [self = shared_from_this()](beast::error_code connect_ec, tcp::resolver::results_type::endpoint_type) {
-                self->on_connect(connect_ec);
-            });
+        with_ws([&](auto& ws) {
+            beast::get_lowest_layer(ws).expires_after(std::chrono::seconds(10));
+            beast::get_lowest_layer(ws).async_connect(
+                results,
+                [self = shared_from_this()](beast::error_code connect_ec, tcp::resolver::results_type::endpoint_type) {
+                    self->on_connect(connect_ec);
+                });
+        });
     }
 
     void on_connect(beast::error_code ec) {
@@ -112,26 +143,48 @@ private:
             return;
         }
 
-        beast::get_lowest_layer(*ws_).expires_never();
-        ws_->set_option(websocket::stream_base::timeout::suggested(beast::role_type::client));
-        ws_->set_option(websocket::stream_base::decorator(
-            [token = config_.access_token, headers = extra_headers_](websocket::request_type& req) {
-                req.set(http::field::user_agent, "noema/0.1.0");
-                if (!token.empty()) {
-                    req.set(http::field::authorization, "Bearer " + token);
-                }
-                for (const auto& h : headers) {
-                    if (!h.name.empty() && !h.value.empty()) {
-                        req.set(h.name, h.value);
-                    }
-                }
-            }));
+        if (tls_ws_) {
+            beast::get_lowest_layer(*tls_ws_).expires_after(std::chrono::seconds(10));
+            tls_ws_->next_layer().async_handshake([self = shared_from_this()](beast::error_code tls_ec) {
+                self->on_tls_handshake(tls_ec);
+            });
+            return;
+        }
+        start_ws_handshake();
+    }
 
+    void on_tls_handshake(beast::error_code ec) {
+        if (stopped_) return;
+        if (ec) {
+            std::string detail = tls_ws_ ? tls_ws_->next_layer().last_error() : std::string{};
+            schedule_reconnect(detail.empty() ? ("tls handshake failed: " + ec.message()) : std::move(detail));
+            return;
+        }
+        start_ws_handshake();
+    }
+
+    void start_ws_handshake() {
         std::string host_header = endpoint_.host + ":" + endpoint_.port;
-        ws_->async_handshake(
-            host_header,
-            endpoint_.target,
-            [self = shared_from_this()](beast::error_code hs_ec) { self->on_handshake(hs_ec); });
+        with_ws([&](auto& ws) {
+            beast::get_lowest_layer(ws).expires_never();
+            ws.set_option(websocket::stream_base::timeout::suggested(beast::role_type::client));
+            ws.set_option(websocket::stream_base::decorator(
+                [token = config_.access_token, headers = extra_headers_](websocket::request_type& req) {
+                    req.set(http::field::user_agent, "noema/0.1.0");
+                    if (!token.empty()) {
+                        req.set(http::field::authorization, "Bearer " + token);
+                    }
+                    for (const auto& h : headers) {
+                        if (!h.name.empty() && !h.value.empty()) {
+                            req.set(h.name, h.value);
+                        }
+                    }
+                }));
+            ws.async_handshake(
+                host_header,
+                endpoint_.target,
+                [self = shared_from_this()](beast::error_code hs_ec) { self->on_handshake(hs_ec); });
+        });
     }
 
     void on_handshake(beast::error_code ec) {
@@ -150,11 +203,13 @@ private:
     }
 
     void do_read() {
-        if (stopped_ || !ws_) return;
+        if (stopped_ || !has_ws()) return;
         read_buffer_.consume(read_buffer_.size());
-        ws_->async_read(
-            read_buffer_,
-            [self = shared_from_this()](beast::error_code ec, std::size_t) { self->on_read(ec); });
+        with_ws([&](auto& ws) {
+            ws.async_read(
+                read_buffer_,
+                [self = shared_from_this()](beast::error_code ec, std::size_t) { self->on_read(ec); });
+        });
     }
 
     void on_read(beast::error_code ec) {
@@ -178,15 +233,17 @@ private:
     }
 
     void do_write() {
-        if (stopped_ || !ws_ || write_queue_.empty()) {
+        if (stopped_ || !has_ws() || write_queue_.empty()) {
             writing_ = false;
             return;
         }
         writing_ = true;
-        ws_->text(true);
-        ws_->async_write(
-            net::buffer(write_queue_.front()),
-            [self = shared_from_this()](beast::error_code ec, std::size_t) { self->on_write(ec); });
+        with_ws([&](auto& ws) {
+            ws.text(true);
+            ws.async_write(
+                net::buffer(write_queue_.front()),
+                [self = shared_from_this()](beast::error_code ec, std::size_t) { self->on_write(ec); });
+        });
     }
 
     void on_write(beast::error_code ec) {
@@ -224,7 +281,8 @@ private:
     net::strand<net::io_context::executor_type> strand_;
     tcp::resolver resolver_;
     net::steady_timer reconnect_timer_;
-    std::unique_ptr<websocket::stream<beast::tcp_stream>> ws_{};
+    std::unique_ptr<PlainWs> plain_ws_{};
+    std::unique_ptr<TlsWs> tls_ws_{};
     beast::flat_buffer read_buffer_{};
     std::deque<std::string> write_queue_{};
 
@@ -271,9 +329,6 @@ std::expected<void, std::string> OneBotClient::start(
     if (!ep) {
         return std::unexpected(ep.error());
     }
-    if (ep->tls) {
-        return std::unexpected("wss:// TLS transport is not enabled yet for channel: " + config_.id);
-    }
 
     stop();
     session_ = std::make_shared<Session>(
@@ -291,9 +346,6 @@ std::expected<void, std::string> OneBotClient::start_raw(
     auto ep = parse_ws_endpoint(config_.endpoint);
     if (!ep) {
         return std::unexpected(ep.error());
-    }
-    if (ep->tls) {
-        return std::unexpected("wss:// TLS transport is not enabled yet for channel: " + config_.id);
     }
 
     stop();

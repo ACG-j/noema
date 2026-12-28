@@ -313,3 +313,97 @@ UTest events_ws_stream_and_426{
         srv.stop();
         server_thread.join();
     }};
+
+UTest control_plane_auth_and_cors{
+    "ControlServer enforces api_token on HTTP/WS endpoints and tightens CORS origins",
+    tag{"server"},
+    [] {
+        noema::model::AppConfig cfg{
+            .listen_host = "127.0.0.1",
+            .listen_port = 0,
+            .api_token = "s3cr3t-tok",
+            .cors_origins = {"https://console.example"},
+            .channels = {
+                noema::model::ChannelConfig{
+                    .id = "ch_auth",
+                    .endpoint = "wss://127.0.0.1:39443/ws",
+                    .enabled = false,
+                },
+            },
+        };
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+
+        // Public health probe remains accessible without token.
+        auto health = srv.handle_http_request({.method = "GET", .target = "/api/v1/health"});
+        expect(eq(health.status, 200u));
+
+        // OPTIONS preflight allowed; matching Origin reflected, unknown Origin omitted.
+        auto opt_ok = srv.handle_http_request({
+            .method = "OPTIONS",
+            .target = "/api/v1/channels",
+            .origin = "https://console.example",
+        });
+        expect(eq(opt_ok.status, 204u));
+        expect(opt_ok.allow_origin.has_value() && *opt_ok.allow_origin == "https://console.example");
+
+        auto opt_bad = srv.handle_http_request({
+            .method = "OPTIONS",
+            .target = "/api/v1/channels",
+            .origin = "https://evil.example",
+        });
+        expect(eq(opt_bad.status, 204u));
+        expect(!opt_bad.allow_origin.has_value());
+
+        // Missing or wrong token returns 401.
+        auto unauth = srv.handle_http_request({.method = "GET", .target = "/api/v1/channels"});
+        expect(eq(unauth.status, 401u));
+        auto wrong = srv.handle_http_request({
+            .method = "GET",
+            .target = "/api/v1/channels",
+            .authorization = "Bearer wrong",
+        });
+        expect(eq(wrong.status, 401u));
+
+        // Valid Bearer token succeeds.
+        auto ok = srv.handle_http_request({
+            .method = "GET",
+            .target = "/api/v1/channels",
+            .authorization = "Bearer s3cr3t-tok",
+        });
+        expect(eq(ok.status, 200u));
+        expect(ok.body.contains("ch_auth"));
+
+        // Live WS /api/v1/events rejects unauthenticated handshake with 401 and accepts ?token=.
+        net::io_context io{1};
+        auto port = srv.start_async(io);
+        expect(fatal(port.has_value())) << (port ? "" : port.error());
+        std::jthread server_thread([&io] { io.run(); });
+
+        {
+            net::io_context client_io{1};
+            websocket::stream<tcp::socket> ws{client_io};
+            beast::error_code ec;
+            ws.next_layer().connect(tcp::endpoint{net::ip::make_address("127.0.0.1"), *port}, ec);
+            expect(fatal(!ec)) << ec.message();
+            ws.handshake("127.0.0.1:" + std::to_string(*port), "/api/v1/events", ec);
+            expect(ec.failed());
+        }
+        {
+            net::io_context client_io{1};
+            websocket::stream<tcp::socket> ws{client_io};
+            beast::error_code ec;
+            ws.next_layer().connect(tcp::endpoint{net::ip::make_address("127.0.0.1"), *port}, ec);
+            expect(fatal(!ec)) << ec.message();
+            ws.handshake("127.0.0.1:" + std::to_string(*port), "/api/v1/events?token=s3cr3t-tok", ec);
+            expect(fatal(!ec)) << ec.message();
+            beast::flat_buffer buf;
+            ws.read(buf, ec);
+            expect(fatal(!ec)) << ec.message();
+            expect(beast::buffers_to_string(buf.data()).contains(R"("type":"hello")"));
+            ws.close(websocket::close_code::normal, ec);
+        }
+
+        srv.stop();
+        server_thread.join();
+    }};

@@ -92,7 +92,62 @@ HttpResponseData json_err(unsigned int status, std::string_view code, std::strin
     return json_ok(status, std::move(body));
 }
 
+bool constant_time_equal(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    unsigned char diff = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+    }
+    return diff == 0;
+}
+
+std::optional<std::string_view> extract_bearer(std::string_view auth) noexcept {
+    constexpr std::string_view kPrefix = "Bearer ";
+    if (auth.size() > kPrefix.size() && auth.substr(0, kPrefix.size()) == kPrefix) {
+        return auth.substr(kPrefix.size());
+    }
+    return std::nullopt;
+}
+
 }  // namespace
+
+bool ControlServer::is_authorized(const HttpRequestData& request, std::string_view query) const {
+    std::string expected;
+    {
+        std::scoped_lock lock{mutex_};
+        expected = config_.api_token;
+    }
+    if (expected.empty()) {
+        return true;
+    }
+    if (auto bearer = extract_bearer(request.authorization)) {
+        return constant_time_equal(*bearer, expected);
+    }
+    auto params = parse_query_params(query);
+    if (auto it = params.find("token"); it != params.end()) {
+        return constant_time_equal(it->second, expected);
+    }
+    return false;
+}
+
+std::optional<std::string> ControlServer::resolve_cors_origin(std::string_view origin) const {
+    std::scoped_lock lock{mutex_};
+    if (config_.cors_origins.empty()) {
+        if (config_.api_token.empty()) {
+            return std::string{"*"};
+        }
+        return std::nullopt;
+    }
+    if (origin.empty()) {
+        return std::nullopt;
+    }
+    for (const auto& allowed : config_.cors_origins) {
+        if (allowed == "*" || allowed == origin) {
+            return allowed;
+        }
+    }
+    return std::nullopt;
+}
 
 LogBuffer::LogBuffer(std::size_t capacity) : capacity_(std::max<std::size_t>(1, capacity)) {}
 
