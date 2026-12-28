@@ -167,6 +167,7 @@ std::expected<PersonaDocument, std::string> parse_persona_json(std::string_view 
 std::expected<std::string, std::string> to_json(const std::vector<ChannelRuntimeState>& states);
 std::expected<DispatchRequest, std::string> parse_dispatch_request_json(std::string_view json_text);
 std::expected<std::string, std::string> to_json(const DispatchResponse& response);
+std::expected<std::string, std::string> to_json(const LogEntry& entry);
 std::expected<std::string, std::string> to_json(const std::vector<LogEntry>& entries);
 
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);

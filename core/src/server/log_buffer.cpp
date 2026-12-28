@@ -96,7 +96,7 @@ HttpResponseData json_err(unsigned int status, std::string_view code, std::strin
 
 LogBuffer::LogBuffer(std::size_t capacity) : capacity_(std::max<std::size_t>(1, capacity)) {}
 
-std::uint64_t LogBuffer::push(std::string level, std::string source, std::string message) {
+noema::model::LogEntry LogBuffer::push_entry(std::string level, std::string source, std::string message) {
     auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::system_clock::now().time_since_epoch())
                       .count();
@@ -105,14 +105,19 @@ std::uint64_t LogBuffer::push(std::string level, std::string source, std::string
     if (entries_.size() >= capacity_) {
         entries_.pop_front();
     }
-    entries_.push_back(noema::model::LogEntry{
+    noema::model::LogEntry entry{
         .seq = seq,
         .timestamp_ms = now_ms,
         .level = level.empty() ? std::string{"info"} : std::move(level),
         .source = source.empty() ? std::string{"noema"} : std::move(source),
         .message = std::move(message),
-    });
-    return seq;
+    };
+    entries_.push_back(entry);
+    return entry;
+}
+
+std::uint64_t LogBuffer::push(std::string level, std::string source, std::string message) {
+    return push_entry(std::move(level), std::move(source), std::move(message)).seq;
 }
 
 std::vector<noema::model::LogEntry> LogBuffer::list(
@@ -145,7 +150,8 @@ std::size_t LogBuffer::size() const noexcept {
 }
 
 void ControlServer::log(std::string level, std::string source, std::string message) {
-    (void)logs_.push(std::move(level), std::move(source), std::move(message));
+    auto entry = logs_.push_entry(std::move(level), std::move(source), std::move(message));
+    broadcast_log(entry);
 }
 
 HttpResponseData ControlServer::handle_sessions(const HttpRequestData& request, const RouteMatch& match) {
@@ -162,6 +168,7 @@ HttpResponseData ControlServer::handle_sessions(const HttpRequestData& request, 
             auto key = percent_decode(segs[3]);
             if (router_.delete_session_by_key(key)) {
                 log("info", "control", "session reset: " + key);
+                broadcast_status();
                 return json_ok(204, {});
             }
             return json_err(404, "session_not_found");
@@ -226,6 +233,8 @@ HttpResponseData ControlServer::handle_messages_dispatch(const HttpRequestData& 
         log("info", "dispatch", reply.channel_id + ":" + reply.chat_id + " via " +
             (reply.agent_id.empty() ? std::string{"builtin"} : reply.agent_id));
     }
+    broadcast_dispatch(reply);
+    broadcast_status();
     auto encoded = noema::model::to_json(reply);
     return encoded ? json_ok(200, std::move(*encoded)) : json_err(500, "serialize_failed");
 }

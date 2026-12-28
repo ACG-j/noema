@@ -29,6 +29,7 @@ public:
     explicit LogBuffer(std::size_t capacity = 500);
 
     std::uint64_t push(std::string level, std::string source, std::string message);
+    noema::model::LogEntry push_entry(std::string level, std::string source, std::string message);
     [[nodiscard]] std::vector<noema::model::LogEntry> list(
         std::uint64_t after_seq = 0,
         std::size_t limit = 100,
@@ -62,6 +63,8 @@ std::expected<HttpResponseData, std::string> load_static_asset(
 
 class ControlServer {
 public:
+    class EventHub;
+
     ControlServer(noema::model::AppConfig config, noema::router::Router& router);
     ~ControlServer();
 
@@ -72,6 +75,8 @@ public:
     void set_runtime_hooks(RuntimeHooks hooks);
 
     void log(std::string level, std::string source, std::string message);
+    void broadcast_status();
+    void broadcast_dispatch(const noema::model::DispatchResponse& response);
     [[nodiscard]] LogBuffer& log_buffer() noexcept { return logs_; }
     [[nodiscard]] const LogBuffer& log_buffer() const noexcept { return logs_; }
 
@@ -90,6 +95,8 @@ private:
     class Listener;
 
     [[nodiscard]] noema::model::StatusSnapshot snapshot_locked() const;
+    void emit_status_locked();
+    void broadcast_log(const noema::model::LogEntry& entry);
     std::expected<void, std::string> commit_config_locked(const noema::model::AppConfig& prev_config);
     HttpResponseData route_v1_api(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_channels(const HttpRequestData& request, const RouteMatch& match);
@@ -104,6 +111,7 @@ private:
     std::filesystem::path config_path_{};
     RuntimeHooks hooks_{};
     LogBuffer logs_{500};
+    std::shared_ptr<EventHub> events_{};
     std::shared_ptr<Listener> listener_{};
 };
 

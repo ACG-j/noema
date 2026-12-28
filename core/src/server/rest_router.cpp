@@ -82,6 +82,7 @@ std::expected<void, std::string> ControlServer::commit_config_locked(const noema
             return std::unexpected(saved.error());
         }
     }
+    emit_status_locked();
     return {};
 }
 
@@ -270,9 +271,18 @@ HttpResponseData ControlServer::handle_agents(const HttpRequestData& request, co
             }
             if (it->persona_file != path.string()) {
                 auto prev = config_;
+                auto prev_agent = *it;
                 it->persona_file = path.string();
-                if (hooks_.on_agent_upserted) (void)hooks_.on_agent_upserted(*it);
-                (void)commit_config_locked(prev);
+                if (hooks_.on_agent_upserted) {
+                    if (auto synced = hooks_.on_agent_upserted(*it); !synced) {
+                        *it = prev_agent;
+                        return error_response(500, "persona_apply_failed", synced.error());
+                    }
+                }
+                if (auto committed = commit_config_locked(prev); !committed) {
+                    if (hooks_.on_agent_upserted) (void)hooks_.on_agent_upserted(prev_agent);
+                    return error_response(500, "persona_commit_failed", committed.error());
+                }
             }
             log("info", "control", "persona saved for agent: " + id);
             return from_json_expected(noema::model::to_json(noema::model::PersonaDocument{
@@ -328,6 +338,10 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
     }
     if (resource == "logs") {
         return handle_logs(request, match);
+    }
+    if (resource == "events" && segs.size() == 3) {
+        if (request.method != "GET") return error_response(405, "method_not_allowed");
+        return error_response(426, "upgrade_required", "connect via WebSocket to /api/v1/events");
     }
     if (resource == "messages" && segs.size() == 4 && segs[3] == "dispatch") {
         return handle_messages_dispatch(request);

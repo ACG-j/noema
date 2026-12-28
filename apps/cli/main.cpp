@@ -164,6 +164,17 @@ int cmd_serve(const ParsedArgs& parsed) {
     }
 
     dispatcher.set_on_complete([&server](noema::runtime::DispatchResult res) {
+        noema::model::DispatchResponse evt{
+            .ok = res.error.empty() && !res.skipped,
+            .skipped = res.skipped,
+            .delivered = res.delivered,
+            .channel_id = res.channel_id,
+            .chat_id = res.chat_id,
+            .agent_id = res.command_handled ? std::string{"builtin"} : res.agent_id,
+            .session_id = res.session_id,
+            .reply_text = res.reply_text,
+            .error = res.error,
+        };
         if (!res.error.empty()) {
             std::println(std::cerr, "[noema] dispatch error ({}:{}): {}", res.channel_id, res.chat_id, res.error);
             server.log("error", "dispatcher", res.channel_id + ":" + res.chat_id + " -> " + res.error);
@@ -172,12 +183,15 @@ int cmd_serve(const ParsedArgs& parsed) {
             std::println("[noema] replied ({}:{} via {})", res.channel_id, res.chat_id, via);
             server.log("info", "dispatcher", "replied " + res.channel_id + ":" + res.chat_id + " via " + via);
         }
+        server.broadcast_dispatch(evt);
+        server.broadcast_status();
     });
 
     auto started_channels = dispatcher.start_channels(io, [&server](bool connected, std::string reason) {
         std::println("[noema] channel {}: {}", connected ? "online" : "offline", reason);
         server.log(connected ? "info" : "warn", "channel",
                    std::string{connected ? "online: " : "offline: "} + reason);
+        server.broadcast_status();
     });
     if (!started_channels) {
         std::println(std::cerr, "error: {}", started_channels.error());

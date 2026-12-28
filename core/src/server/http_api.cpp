@@ -6,21 +6,35 @@ import noema.router;
 import mcpplibs.mwrap.boost.asio;
 import mcpplibs.mwrap.boost.beast;
 
+namespace noema::server::detail {
+
+std::shared_ptr<ControlServer::EventHub> make_event_hub();
+void accept_event_ws(
+    const std::shared_ptr<ControlServer::EventHub>& hub,
+    boost::asio::ip::tcp::socket socket,
+    boost::beast::http::request<boost::beast::http::string_body> req,
+    std::string hello_snapshot_json);
+void close_event_hub(const std::shared_ptr<ControlServer::EventHub>& hub);
+
+}  // namespace noema::server::detail
+
 namespace noema::server {
 
 namespace net = boost::asio;
 namespace beast = boost::beast;
 namespace http = beast::http;
+namespace websocket = beast::websocket;
 using tcp = net::ip::tcp;
 
 namespace {
 
 using RequestHandler = std::function<HttpResponseData(const HttpRequestData&)>;
+using UpgradeHandler = std::function<void(tcp::socket, http::request<http::string_body>)>;
 
 class HttpSession final : public std::enable_shared_from_this<HttpSession> {
 public:
-    HttpSession(tcp::socket socket, RequestHandler handler)
-        : stream_(std::move(socket)), handler_(std::move(handler)) {}
+    HttpSession(tcp::socket socket, RequestHandler handler, UpgradeHandler on_upgrade)
+        : stream_(std::move(socket)), handler_(std::move(handler)), on_upgrade_(std::move(on_upgrade)) {}
 
     void run() {
         stream_.expires_after(std::chrono::seconds(30));
@@ -34,6 +48,14 @@ public:
 private:
     void on_read(beast::error_code ec) {
         if (ec) {
+            return;
+        }
+
+        auto match = parse_request_target(req_.target());
+        if (on_upgrade_ && match.segments.size() == 3 && match.segments[0] == "api" &&
+            match.segments[1] == "v1" && match.segments[2] == "events" &&
+            req_.method() == http::verb::get && websocket::is_upgrade(req_)) {
+            on_upgrade_(stream_.release_socket(), std::move(req_));
             return;
         }
 
@@ -73,14 +95,18 @@ private:
     http::request<http::string_body> req_{};
     http::response<http::string_body> res_{};
     RequestHandler handler_;
+    UpgradeHandler on_upgrade_;
 };
 
 }  // namespace
 
 class ControlServer::Listener final : public std::enable_shared_from_this<Listener> {
 public:
-    Listener(net::io_context& io, RequestHandler handler)
-        : strand_(net::make_strand(io)), acceptor_(strand_), handler_(std::move(handler)) {}
+    Listener(net::io_context& io, RequestHandler handler, UpgradeHandler on_upgrade)
+        : strand_(net::make_strand(io)),
+          acceptor_(strand_),
+          handler_(std::move(handler)),
+          on_upgrade_(std::move(on_upgrade)) {}
 
     std::expected<std::uint16_t, std::string> open_and_listen(std::string_view host, std::uint16_t port) {
         beast::error_code ec;
@@ -145,7 +171,7 @@ private:
             return;
         }
         if (!ec) {
-            std::make_shared<HttpSession>(std::move(socket), handler_)->run();
+            std::make_shared<HttpSession>(std::move(socket), handler_, on_upgrade_)->run();
         }
         do_accept();
     }
@@ -153,11 +179,12 @@ private:
     net::strand<net::io_context::executor_type> strand_;
     tcp::acceptor acceptor_;
     RequestHandler handler_;
+    UpgradeHandler on_upgrade_;
     bool stopped_{false};
 };
 
 ControlServer::ControlServer(noema::model::AppConfig config, noema::router::Router& router)
-    : config_(std::move(config)), router_(router) {}
+    : config_(std::move(config)), router_(router), events_(detail::make_event_hub()) {}
 
 ControlServer::~ControlServer() {
     stop();
@@ -269,7 +296,11 @@ std::expected<std::uint16_t, std::string> ControlServer::start_async(net::io_con
 
     auto listener = std::make_shared<Listener>(
         io,
-        [this](const HttpRequestData& req) { return this->handle_http_request(req); });
+        [this](const HttpRequestData& req) { return this->handle_http_request(req); },
+        [this, events = events_](tcp::socket sock, http::request<http::string_body> req) {
+            auto snap_json = noema::model::to_json(this->snapshot()).value_or("{}");
+            detail::accept_event_ws(events, std::move(sock), std::move(req), std::move(snap_json));
+        });
 
     auto bound_port = listener->open_and_listen(host, port);
     if (!bound_port) {
@@ -294,6 +325,7 @@ void ControlServer::stop() {
     if (listener) {
         listener->stop();
     }
+    detail::close_event_hub(events_);
 }
 
 std::expected<void, std::string> ControlServer::serve_blocking() {

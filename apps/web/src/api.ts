@@ -141,6 +141,17 @@ async function requestVoid(path: string, init?: RequestInit): Promise<void> {
   }
 }
 
+export type NoemaEvent =
+  | { type: "hello"; data: StatusSnapshot }
+  | { type: "status"; data: StatusSnapshot }
+  | { type: "log"; data: LogEntry }
+  | { type: "dispatch"; data: DispatchResponse };
+
+export function eventsWsUrl(): string {
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}${API_BASE}/events`;
+}
+
 export const noemaApi = {
   health: () => requestJson<HealthResponse>("/health"),
   status: () => requestJson<StatusSnapshot>("/status"),

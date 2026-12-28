@@ -1,10 +1,12 @@
 import "./style.css";
 import {
+  eventsWsUrl,
   noemaApi,
   type AgentConfig,
   type ChannelConfig,
   type ChannelRuntimeState,
   type LogEntry,
+  type NoemaEvent,
   type SessionView,
   type StatusSnapshot,
 } from "./api";
@@ -30,6 +32,10 @@ let sessionsData: SessionView[] = [];
 let logsData: LogEntry[] = [];
 let connError: string | null = null;
 let banner: { kind: "ok" | "err"; text: string } | null = null;
+let wsConnected = false;
+let wsSocket: WebSocket | null = null;
+let wsRetryMs = 1000;
+let wsRetryTimer: number | null = null;
 
 const channelsState: ChannelsPanelState = { editingId: null, showCreate: false };
 const agentsState: AgentsPanelState = {
@@ -96,7 +102,7 @@ function render(): void {
 
   const healthBadge = connError
     ? `<span class="badge err">未连接后端</span>`
-    : `<span class="badge ok">已连接 v${escapeHtml(statusData?.version ?? "0.1.0")}</span>`;
+    : `<span class="badge ok">已连接 v${escapeHtml(statusData?.version ?? "0.1.0")}${wsConnected ? " · 实时" : " · 轮询"}</span>`;
 
   const tabs: Array<{ id: TabId; label: string }> = [
     { id: "channels", label: `通道 (${channelsData.length})` },
@@ -179,8 +185,82 @@ function render(): void {
   }
 }
 
+function canLiveRerender(): boolean {
+  if (activeTab === "channels" && (channelsState.showCreate || channelsState.editingId)) return false;
+  if (activeTab === "agents" && (agentsState.showCreate || agentsState.personaAgentId)) return false;
+  if (activeTab === "ops") return false;
+  return true;
+}
+
+function handleEvent(evt: NoemaEvent): void {
+  if (evt.type === "hello" || evt.type === "status") {
+    statusData = evt.data;
+    connError = null;
+    if (canLiveRerender()) render();
+    return;
+  }
+  if (evt.type === "log") {
+    if (opsState.logLevel !== "all" && evt.data.level !== opsState.logLevel) return;
+    if (!opsState.logAutoRefresh) return;
+    if (logsData.some((item) => item.seq === evt.data.seq)) return;
+    logsData = [...logsData, evt.data].slice(-200);
+    if (canLiveRerender()) render();
+    return;
+  }
+  if (evt.type === "dispatch") {
+    void noemaApi
+      .sessions()
+      .then((sessions) => {
+        sessionsData = sessions;
+        if (canLiveRerender()) render();
+      })
+      .catch(() => {});
+  }
+}
+
+function connectEventsWs(): void {
+  if (wsSocket && (wsSocket.readyState === WebSocket.OPEN || wsSocket.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  const socket = new WebSocket(eventsWsUrl());
+  wsSocket = socket;
+
+  socket.addEventListener("open", () => {
+    wsConnected = true;
+    wsRetryMs = 1000;
+    connError = null;
+    if (canLiveRerender()) render();
+  });
+
+  socket.addEventListener("message", (ev) => {
+    if (typeof ev.data !== "string") return;
+    try {
+      handleEvent(JSON.parse(ev.data) as NoemaEvent);
+    } catch {
+      // Ignore malformed event frames.
+    }
+  });
+
+  socket.addEventListener("close", () => {
+    if (wsSocket === socket) wsSocket = null;
+    wsConnected = false;
+    if (canLiveRerender()) render();
+    if (wsRetryTimer !== null) window.clearTimeout(wsRetryTimer);
+    const delay = wsRetryMs;
+    wsRetryMs = Math.min(wsRetryMs * 2, 10000);
+    wsRetryTimer = window.setTimeout(() => {
+      wsRetryTimer = null;
+      connectEventsWs();
+    }, delay);
+  });
+
+  socket.addEventListener("error", () => {
+    socket.close();
+  });
+}
+
 window.setInterval(() => {
-  if (document.hidden) return;
+  if (document.hidden || wsConnected) return;
   if (activeTab === "logs" && opsState.logAutoRefresh) {
     void refreshLogs();
   } else if (activeTab === "channels" && !channelsState.showCreate && !channelsState.editingId) {
@@ -193,6 +273,7 @@ window.setInterval(() => {
       })
       .catch(() => {});
   }
-}, 3000);
+}, 5000);
 
 void refreshAll();
+connectEventsWs();

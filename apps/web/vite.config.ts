@@ -10,6 +10,7 @@ export default defineConfig({
       "/api": {
         target: `http://${apiHost}:${apiPort}`,
         changeOrigin: true,
+        ws: true,
       },
       "/ws": {
         target: `ws://${apiHost}:${apiPort}`,

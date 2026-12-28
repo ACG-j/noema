@@ -1,8 +1,14 @@
 import std;
 import noema;
 import mcpplibs.mtest;
+import mcpplibs.mwrap.boost.asio;
+import mcpplibs.mwrap.boost.beast;
 
 using namespace mcpplibs::mtest;
+namespace net = boost::asio;
+namespace beast = boost::beast;
+namespace websocket = beast::websocket;
+using tcp = net::ip::tcp;
 
 namespace {
 
@@ -169,4 +175,141 @@ UTest rest_logs_and_encoded_session_delete{
         auto empty_logs = srv.handle_http_request({.method = "GET", .target = "/api/v1/logs"});
         expect(eq(empty_logs.status, 200u));
         expect(eq(empty_logs.body, std::string{"[]"}));
+    }};
+
+UTest events_ws_stream_and_426{
+    "WS /api/v1/events rejects plain HTTP with 426 and streams hello, log, dispatch, and status frames",
+    tag{"server"},
+    [] {
+        noema::model::AppConfig cfg{
+            .listen_host = "127.0.0.1",
+            .listen_port = 0,
+            .channels = {
+                noema::model::ChannelConfig{
+                    .id = "ch_ws",
+                    .endpoint = "ws://127.0.0.1:39009",
+                    .enabled = true,
+                },
+            },
+            .agents = {
+                noema::model::AgentConfig{
+                    .id = "ag_ws",
+                    .kind = "claude_cli",
+                    .bind_channels = {"ch_ws"},
+                    .enabled = true,
+                },
+            },
+        };
+
+        auto tmp_dir = std::filesystem::temp_directory_path() / "noema_ws_persona_test";
+        std::error_code fs_ec;
+        std::filesystem::remove_all(tmp_dir, fs_ec);
+        std::filesystem::create_directories(tmp_dir, fs_ec);
+        cfg.personas_dir = tmp_dir.string();
+
+        noema::router::Router router{cfg};
+        noema::agent::Registry registry;
+        expect(fatal(registry.register_driver("ag_ws", std::make_unique<TinyDriver>(), cfg.agents[0]).has_value()));
+        noema::runtime::Dispatcher dispatcher{cfg, router, registry, {.worker_threads = 1}};
+        noema::server::ControlServer srv{cfg, router};
+        srv.set_runtime_hooks(noema::server::RuntimeHooks{
+            .on_dispatch = [&](const noema::model::DispatchRequest& req) {
+                auto r = dispatcher.process_sync(
+                    noema::model::IncomingMessage{
+                        .channel_id = req.channel_id,
+                        .chat_id = req.chat_id,
+                        .chat_type = req.chat_type,
+                        .text = req.text,
+                        .mentioned_self = req.mentioned_self,
+                    },
+                    req.deliver);
+                return noema::model::DispatchResponse{
+                    .ok = r.error.empty() && !r.skipped,
+                    .skipped = r.skipped,
+                    .delivered = r.delivered,
+                    .channel_id = std::move(r.channel_id),
+                    .chat_id = std::move(r.chat_id),
+                    .agent_id = std::move(r.agent_id),
+                    .session_id = std::move(r.session_id),
+                    .reply_text = std::move(r.reply_text),
+                    .error = std::move(r.error),
+                };
+            },
+        });
+
+        // Plain HTTP GET without Upgrade headers must return 426.
+        auto plain = srv.handle_http_request({.method = "GET", .target = "/api/v1/events"});
+        expect(eq(plain.status, 426u));
+        expect(plain.body.contains("upgrade_required"));
+
+        // Non-GET must return 405.
+        auto bad_method = srv.handle_http_request({.method = "POST", .target = "/api/v1/events"});
+        expect(eq(bad_method.status, 405u));
+
+        // Persona PUT error check: unwritable config path must return 500 instead of swallowing error.
+        srv.set_config_path("/proc/nonexistent_noema_dir/noema.json");
+        auto persona_res = srv.handle_http_request({
+            .method = "PUT",
+            .target = "/api/v1/agents/ag_ws/persona",
+            .body = R"({"agent_id":"ag_ws","path":"","content":"hello soul"})",
+        });
+        expect(eq(persona_res.status, 500u));
+        expect(persona_res.body.contains("persona_commit_failed"));
+        std::error_code rm_ec;
+        std::filesystem::remove_all(tmp_dir, rm_ec);
+        srv.set_config_path({});
+
+        net::io_context io{1};
+        auto port = srv.start_async(io);
+        expect(fatal(port.has_value())) << (port ? "" : port.error());
+        std::jthread server_thread([&io] { io.run(); });
+
+        net::io_context client_io{1};
+        websocket::stream<tcp::socket> ws{client_io};
+        beast::error_code ec;
+        ws.next_layer().connect(tcp::endpoint{net::ip::make_address("127.0.0.1"), *port}, ec);
+        expect(fatal(!ec)) << ec.message();
+        ws.handshake("127.0.0.1:" + std::to_string(*port), "/api/v1/events", ec);
+        expect(fatal(!ec)) << ec.message();
+
+        auto read_frame = [&]() -> std::string {
+            beast::flat_buffer buf;
+            beast::error_code rec;
+            ws.read(buf, rec);
+            expect(fatal(!rec)) << rec.message();
+            return beast::buffers_to_string(buf.data());
+        };
+
+        auto hello = read_frame();
+        expect(hello.contains(R"("type":"hello")"));
+        expect(hello.contains("ch_ws"));
+
+        srv.log("info", "ws_test", "live log pushed");
+        auto log_frame = read_frame();
+        expect(log_frame.contains(R"("type":"log")"));
+        expect(log_frame.contains("live log pushed"));
+
+        auto disp = srv.handle_http_request({
+            .method = "POST",
+            .target = "/api/v1/messages/dispatch",
+            .body = R"({"channel_id":"ch_ws","chat_id":"u_ws","text":"ws-ping"})",
+        });
+        expect(eq(disp.status, 200u));
+
+        bool saw_dispatch_log = false;
+        bool saw_dispatch = false;
+        bool saw_status = false;
+        for (int i = 0; i < 4 && !(saw_dispatch && saw_status); ++i) {
+            auto frame = read_frame();
+            if (frame.contains(R"("type":"log")") && frame.contains("ch_ws:u_ws")) saw_dispatch_log = true;
+            if (frame.contains(R"("type":"dispatch")") && frame.contains("ok:ws-ping")) saw_dispatch = true;
+            if (frame.contains(R"("type":"status")")) saw_status = true;
+        }
+        expect(saw_dispatch_log);
+        expect(saw_dispatch);
+        expect(saw_status);
+
+        ws.close(websocket::close_code::normal, ec);
+        srv.stop();
+        server_thread.join();
     }};
