@@ -1,56 +1,53 @@
 import { noemaApi } from "../api";
 import type { AppState } from "../store";
-import { errorMessage, escapeHtml, formatTime } from "../ui";
-import type { ViewCallbacks } from "./channels_view";
-
-const LEVELS = [
-  { id: "all", label: "全部" },
-  { id: "info", label: "信息" },
-  { id: "warn", label: "警告" },
-  { id: "error", label: "错误" },
-];
+import { errorMessage, escapeHtml, renderLogLines } from "../ui";
+import type { ViewCb } from "./sessions_view";
 
 export function renderLogsView(state: AppState): string {
   const q = state.logQuery.trim().toLowerCase();
   const filtered = state.logs
     .filter((l) => state.logLevel === "all" || l.level === state.logLevel)
     .filter((l) => !q || l.message.toLowerCase().includes(q) || l.source.toLowerCase().includes(q))
-    .slice(-200)
+    .slice(-250)
     .reverse();
 
   return `
-    <section class="page-head">
+    <header class="page-head">
       <div>
-        <h1>实时日志</h1>
-        <p class="muted">${state.wsConnected ? "正在通过 WebSocket 实时接收事件" : "当前未连上实时流，每 5 秒自动刷新一次"}</p>
+        <h1>日志</h1>
+        <p class="muted">${state.wsConnected ? "实时推送中" : "轮询刷新中"}</p>
       </div>
-      <div class="row-actions">
-        <button type="button" class="btn btn-ghost btn-sm" id="log-pause-btn">${state.logPaused ? "继续接收" : "暂停滚动"}</button>
+      <div class="actions">
+        <div class="seg">
+          <button type="button" class="${state.logMode === "activity" ? "active" : ""}" data-log-mode="activity">活动</button>
+          <button type="button" class="${state.logMode === "raw" ? "active" : ""}" data-log-mode="raw">原始日志</button>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="log-pause-btn">${state.logPaused ? "继续" : "暂停"}</button>
         <button type="button" class="btn btn-danger btn-sm" id="log-clear-btn">清空</button>
       </div>
-    </section>
+    </header>
 
-    <section class="card form-stack">
+    <section class="card">
       <div class="toolbar">
-        <div class="chips">
-          ${LEVELS.map((lv) => `<button type="button" class="chip-btn ${state.logLevel === lv.id ? "active" : ""}" data-log-lvl="${lv.id}">${lv.label}</button>`).join("")}
+        <div class="seg">
+          ${["all", "info", "warn", "error"]
+            .map((lv) => `<button type="button" class="${state.logLevel === lv ? "active" : ""}" data-log-lvl="${lv}">${lv === "all" ? "全部" : lv === "info" ? "信息" : lv === "warn" ? "提示" : "报错"}</button>`)
+            .join("")}
         </div>
-        <input id="log-search" type="search" value="${escapeHtml(state.logQuery)}" placeholder="搜索来源或内容..." />
+        <input id="log-search" type="search" value="${escapeHtml(state.logQuery)}" placeholder="筛选关键词..." />
       </div>
-      <div class="log-box">
-        ${filtered.map((l) => `
-          <div class="log-row ${escapeHtml(l.level)}">
-            <span class="muted mono">${formatTime(l.timestamp_ms)}</span>
-            <span class="log-lvl">${escapeHtml(l.level)}</span>
-            <span class="log-src mono">${escapeHtml(l.source)}</span>
-            <span class="log-msg">${escapeHtml(l.message)}</span>
-          </div>`).join("") || `<div class="empty">暂无匹配的日志。</div>`}
-      </div>
+      <div class="log-feed log-scroll">${renderLogLines(filtered, state.logMode)}</div>
     </section>
   `;
 }
 
-export function bindLogsView(root: HTMLElement, state: AppState, cb: ViewCallbacks): void {
+export function bindLogsView(root: HTMLElement, state: AppState, cb: ViewCb): void {
+  root.querySelectorAll<HTMLButtonElement>("[data-log-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.logMode = btn.dataset.logMode === "raw" ? "raw" : "activity";
+      cb.onRerender();
+    });
+  });
   root.querySelectorAll<HTMLButtonElement>("[data-log-lvl]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.logLevel = btn.dataset.logLvl ?? "all";
@@ -66,12 +63,6 @@ export function bindLogsView(root: HTMLElement, state: AppState, cb: ViewCallbac
     cb.onRerender();
   });
   root.querySelector<HTMLButtonElement>("#log-clear-btn")?.addEventListener("click", () => {
-    void noemaApi
-      .clearLogs()
-      .then(() => {
-        state.logs = [];
-        cb.onRerender();
-      })
-      .catch((err) => cb.onError(errorMessage(err)));
+    void noemaApi.clearLogs().then(() => { state.logs = []; cb.onRerender(); }).catch((err) => cb.onError(errorMessage(err)));
   });
 }

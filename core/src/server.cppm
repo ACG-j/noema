@@ -108,6 +108,7 @@ private:
     HttpResponseData handle_agents(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_sessions(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_logs(const HttpRequestData& request, const RouteMatch& match);
+    HttpResponseData handle_settings(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_messages_dispatch(const HttpRequestData& request);
 
     mutable std::mutex mutex_{};
@@ -116,6 +117,11 @@ private:
     std::filesystem::path config_path_{};
     RuntimeHooks hooks_{};
     LogBuffer logs_{500};
+    std::int64_t started_at_ms_{0};
+    std::atomic<std::uint64_t> stat_received_{0};
+    std::atomic<std::uint64_t> stat_replied_{0};
+    std::atomic<std::uint64_t> stat_errors_{0};
+    std::atomic<std::uint64_t> stat_skipped_{0};
     std::shared_ptr<EventHub> events_{};
     std::shared_ptr<Listener> listener_{};
 };

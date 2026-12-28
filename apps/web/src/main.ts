@@ -1,19 +1,14 @@
 import "./style.css";
 import { ApiError, eventsWsUrl, getApiToken, noemaApi, setApiToken, type NoemaEvent } from "./api";
-import {
-  agentCap,
-  createInitialState,
-  navigate,
-  parseHash,
-  type AppState,
-} from "./store";
+import { agentCap, createInitialState, navigate, parseHash, type AppState } from "./store";
 import { errorMessage, escapeHtml } from "./ui";
-import { bindOverviewView, renderOverviewView } from "./views/overview_view";
-import { bindChannelsView, renderChannelsView } from "./views/channels_view";
+import { bindHomeView, renderHomeView } from "./views/home_view";
+import { bindSessionsView, renderSessionsView } from "./views/sessions_view";
 import { bindChannelDetailView, renderChannelDetailView } from "./views/channel_detail_view";
 import { bindAgentsView, renderAgentsView } from "./views/agents_view";
 import { bindAgentDetailView, renderAgentDetailView } from "./views/agent_detail_view";
 import { bindLogsView, renderLogsView } from "./views/logs_view";
+import { bindSettingsView, renderSettingsView } from "./views/settings_view";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 const state: AppState = createInitialState();
@@ -30,13 +25,13 @@ function setNotice(kind: "ok" | "err", text: string): void {
   noticeTimer = window.setTimeout(() => {
     state.notice = null;
     if (canLiveRerender()) render();
-  }, 4000);
+  }, 3500);
   render();
 }
 
 function canLiveRerender(): boolean {
-  if (state.showTokenModal || state.showCreateChannel || state.showCreateAgent) return false;
-  if (state.route.name === "channel") return false;
+  if (state.showTokenModal || state.showCreateModal || state.showCreateAgent) return false;
+  if (state.route.name === "channel" || state.route.name === "settings") return false;
   if (state.route.name === "agent" && state.route.sub !== "activity") return false;
   if (state.route.name === "logs" && state.logPaused) return false;
   return true;
@@ -47,43 +42,27 @@ function maybeLoadPersona(): void {
   if (route.name !== "agent" || route.sub !== "persona") return;
   const ag = state.agents.find((a) => a.id === route.id);
   const cap = ag ? agentCap(state, ag.kind) : undefined;
-  if (!ag || !cap?.supports_persona_file) return;
-  if (state.personaLoadedFor === ag.id || state.personaLoading) return;
-
+  if (!ag || !cap?.supports_persona_file || state.personaLoadedFor === ag.id || state.personaLoading) return;
   state.personaLoading = true;
   state.personaPath = ag.persona_file;
   state.personaContent = "";
   const targetId = ag.id;
   void noemaApi
     .getPersona(targetId)
-    .then((doc) => {
-      state.personaLoadedFor = targetId;
-      state.personaPath = doc.path;
-      state.personaContent = doc.content;
-    })
-    .catch(() => {
-      state.personaLoadedFor = targetId;
-      state.personaPath = ag.persona_file;
-      state.personaContent = "";
-    })
-    .finally(() => {
-      state.personaLoading = false;
-      render();
-    });
+    .then((doc) => { state.personaLoadedFor = targetId; state.personaPath = doc.path; state.personaContent = doc.content; })
+    .catch(() => { state.personaLoadedFor = targetId; state.personaPath = ag.persona_file; state.personaContent = ""; })
+    .finally(() => { state.personaLoading = false; render(); });
 }
 
 async function refreshAll(): Promise<void> {
   try {
-    const [, capabilities, status, channels, agents, sessions, logs] = await Promise.all([
-      noemaApi.health(),
-      noemaApi.capabilities(),
-      noemaApi.status(),
-      noemaApi.channels(),
-      noemaApi.agents(),
-      noemaApi.sessions(),
-      noemaApi.logs(0, 200, "all"),
+    const [, capabilities, settings, status, channels, agents, sessions, logs] = await Promise.all([
+      noemaApi.health(), noemaApi.capabilities(), noemaApi.settings(),
+      noemaApi.status(), noemaApi.channels(), noemaApi.agents(),
+      noemaApi.sessions(), noemaApi.logs(0, 200, "all"),
     ]);
     state.capabilities = capabilities;
+    state.settings = settings;
     state.status = status;
     state.channels = channels;
     state.agents = agents;
@@ -119,27 +98,14 @@ function handleEvent(evt: NoemaEvent): void {
     return;
   }
   if (evt.type === "dispatch") {
-    void noemaApi
-      .sessions()
-      .then((sessions) => {
-        state.sessions = sessions;
-        if (canLiveRerender()) render();
-      })
-      .catch(() => {});
+    void noemaApi.sessions().then((sessions) => { state.sessions = sessions; if (canLiveRerender()) render(); }).catch(() => {});
   }
 }
 
 function reconnectWsNow(): void {
   state.authRequired = false;
-  if (wsRetryTimer !== null) {
-    window.clearTimeout(wsRetryTimer);
-    wsRetryTimer = null;
-  }
-  if (wsSocket) {
-    const old = wsSocket;
-    wsSocket = null;
-    old.close();
-  }
+  if (wsRetryTimer !== null) { window.clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+  if (wsSocket) { const old = wsSocket; wsSocket = null; old.close(); }
   wsRetryMs = 1000;
   connectEventsWs();
 }
@@ -147,22 +113,12 @@ function reconnectWsNow(): void {
 function connectEventsWs(): void {
   if (state.authRequired) return;
   if (wsSocket && (wsSocket.readyState === WebSocket.OPEN || wsSocket.readyState === WebSocket.CONNECTING)) return;
-
   const socket = new WebSocket(eventsWsUrl());
   wsSocket = socket;
-
-  socket.addEventListener("open", () => {
-    state.wsConnected = true;
-    wsRetryMs = 1000;
-    if (canLiveRerender()) render();
-  });
+  socket.addEventListener("open", () => { state.wsConnected = true; wsRetryMs = 1000; if (canLiveRerender()) render(); });
   socket.addEventListener("message", (ev) => {
     if (typeof ev.data !== "string") return;
-    try {
-      handleEvent(JSON.parse(ev.data) as NoemaEvent);
-    } catch {
-      // Ignore malformed event frames.
-    }
+    try { handleEvent(JSON.parse(ev.data) as NoemaEvent); } catch {}
   });
   socket.addEventListener("close", () => {
     if (wsSocket === socket) wsSocket = null;
@@ -172,142 +128,153 @@ function connectEventsWs(): void {
     if (wsRetryTimer !== null) window.clearTimeout(wsRetryTimer);
     const delay = wsRetryMs;
     wsRetryMs = Math.min(wsRetryMs * 2, 10000);
-    wsRetryTimer = window.setTimeout(() => {
-      wsRetryTimer = null;
-      connectEventsWs();
-    }, delay);
+    wsRetryTimer = window.setTimeout(() => { wsRetryTimer = null; connectEventsWs(); }, delay);
   });
   socket.addEventListener("error", () => socket.close());
 }
 
+function renderCreateModal(): string {
+  if (!state.showCreateModal) return "";
+  const drivers = state.capabilities.channel_drivers;
+  return `
+    <div class="modal-bg">
+      <form id="create-conn-form" class="modal card form-stack">
+        <div class="block-head">
+          <h2>新建连接</h2>
+          <button type="button" class="btn-link" id="create-conn-cancel">取消</button>
+        </div>
+        <div class="fields-2">
+          <label><span>连接名称</span><input name="id" required placeholder="例如：qq_main" /></label>
+          <label>
+            <span>平台类型</span>
+            <select name="driver" id="modal-driver-select">
+              ${drivers.map((d) => `<option value="${escapeHtml(d.driver)}" data-ep="${escapeHtml(d.default_endpoint)}">${escapeHtml(d.label)}</option>`).join("")}
+            </select>
+          </label>
+          <label class="span-2"><span>连接地址</span><input name="endpoint" id="modal-ep-input" required value="${escapeHtml(drivers[0]?.default_endpoint ?? "ws://127.0.0.1:5701")}" /></label>
+        </div>
+        <details class="adv">
+          <summary>高级选项</summary>
+          <div class="adv-inner">
+            <label><span>Access Token</span><input name="access_token" type="password" placeholder="留空无密码" /></label>
+            <label><span>原厂面板地址</span><input name="admin_url" placeholder="http://127.0.0.1:6099" /></label>
+          </div>
+        </details>
+        <div class="form-foot">
+          <label class="check"><input type="checkbox" name="require_mention_in_group" checked /> 群聊需 @</label>
+          <button type="submit" class="btn btn-sm">创建并启用</button>
+        </div>
+      </form>
+    </div>`;
+}
+
 function render(): void {
-  const navActive = (name: "overview" | "channels" | "agents" | "logs") => {
-    if (name === "channels") return state.route.name === "channels" || state.route.name === "channel";
-    if (name === "agents") return state.route.name === "agents" || state.route.name === "agent";
-    return state.route.name === name;
+  const online = state.status?.connected_channels ?? 0;
+  const subText = state.connError ? "未连接" : online > 0 ? `在线 · ${online} 个连接` : state.wsConnected ? "已就绪" : "连接中";
+  const subDot = state.connError ? "err" : online > 0 || state.wsConnected ? "ok" : "warn";
+
+  const isActive = (n: string) => {
+    if (n === "home") return state.route.name === "home" || state.route.name === "channel";
+    if (n === "agents") return state.route.name === "agents" || state.route.name === "agent";
+    return state.route.name === n;
   };
 
-  let stageHtml = "";
-  if (state.route.name === "overview") stageHtml = renderOverviewView(state);
-  else if (state.route.name === "channels") stageHtml = renderChannelsView(state);
-  else if (state.route.name === "channel") stageHtml = renderChannelDetailView(state, state.route.id);
-  else if (state.route.name === "agents") stageHtml = renderAgentsView(state);
-  else if (state.route.name === "agent") stageHtml = renderAgentDetailView(state, state.route.id, state.route.sub);
-  else stageHtml = renderLogsView(state);
-
-  const connPill = state.connError
-    ? `<span class="pill err"><i class="dot"></i>未连接</span>`
-    : `<span class="pill ${state.wsConnected ? "ok" : "warn"}"><i class="dot"></i>${state.wsConnected ? "实时已连接" : "轮询模式"}</span>`;
+  let viewHtml = "";
+  if (state.route.name === "home") viewHtml = renderHomeView(state);
+  else if (state.route.name === "sessions") viewHtml = renderSessionsView(state);
+  else if (state.route.name === "channel") viewHtml = renderChannelDetailView(state, state.route.id);
+  else if (state.route.name === "agents") viewHtml = renderAgentsView(state);
+  else if (state.route.name === "agent") viewHtml = renderAgentDetailView(state, state.route.id, state.route.sub);
+  else if (state.route.name === "logs") viewHtml = renderLogsView(state);
+  else viewHtml = renderSettingsView(state);
 
   const tokenModal = state.showTokenModal
-    ? `
-      <div class="modal-backdrop">
-        <form id="token-modal-form" class="modal card form-stack">
-          <div class="section-head">
-            <h2>访问密码（API Token）</h2>
-            ${state.authRequired ? "" : `<button type="button" class="btn btn-ghost btn-sm" id="token-cancel">关闭</button>`}
-          </div>
-          <p class="muted">当后端配置了 <code>api_token</code> 时，浏览器需要凭此 Token 访问控制面。</p>
-          <input id="token-input" type="password" value="${escapeHtml(getApiToken())}" placeholder="留空表示无密码" />
-          <div class="form-footer">
-            <button type="button" class="btn btn-ghost btn-sm" id="token-clear">清除</button>
-            <button type="submit" class="btn">保存并连接</button>
-          </div>
-        </form>
-      </div>`
+    ? `<div class="modal-bg"><form id="token-form" class="modal card form-stack"><div class="block-head"><h2>访问密码</h2>${state.authRequired ? "" : `<button type="button" class="btn-link" id="token-cancel">关闭</button>`}</div><p class="muted">输入后端配置的 <code>api_token</code> 以解锁控制面。</p><input id="token-input" type="password" value="${escapeHtml(getApiToken())}" placeholder="留空表示无密码" /><div class="form-foot"><button type="button" class="btn btn-ghost btn-sm" id="token-clear">清除</button><button type="submit" class="btn btn-sm">保存并连接</button></div></form></div>`
     : "";
 
   root.innerHTML = `
-    <div class="layout">
+    <div class="shell">
       <aside class="sidebar">
         <div class="brand">
-          <span class="brand-mark">N</span>
-          <div>
-            <div class="brand-name">Noema</div>
-            <div class="brand-ver">v${escapeHtml(state.status?.version ?? "0.1.0")}</div>
-          </div>
+          <div class="brand-title">Noema</div>
+          <div class="brand-sub"><i class="dot ${subDot}"></i>${escapeHtml(subText)}</div>
         </div>
         <nav class="nav">
-          <button type="button" class="nav-item ${navActive("overview") ? "active" : ""}" data-nav="overview">总览</button>
-          <button type="button" class="nav-item ${navActive("channels") ? "active" : ""}" data-nav="channels">消息平台 <em>${state.channels.length}</em></button>
-          <button type="button" class="nav-item ${navActive("agents") ? "active" : ""}" data-nav="agents">AI 助手 <em>${state.agents.length}</em></button>
-          <button type="button" class="nav-item ${navActive("logs") ? "active" : ""}" data-nav="logs">实时日志</button>
+          <button type="button" class="nav-btn ${isActive("home") ? "active" : ""}" data-nav="home">首页</button>
+          <button type="button" class="nav-btn ${isActive("sessions") ? "active" : ""}" data-nav="sessions">会话设置</button>
+          <button type="button" class="nav-btn ${isActive("agents") ? "active" : ""}" data-nav="agents">AI 助手</button>
+          <button type="button" class="nav-btn ${isActive("logs") ? "active" : ""}" data-nav="logs">日志</button>
+          <div class="nav-sep"></div>
+          <button type="button" class="nav-btn ${isActive("settings") ? "active" : ""}" data-nav="settings">设置</button>
         </nav>
-        <div class="sidebar-foot">
-          ${connPill}
-          <div class="foot-actions">
-            <button type="button" class="btn btn-ghost btn-sm" id="open-token-btn">${getApiToken() ? "已设密码" : "访问密码"}</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="global-refresh-btn">刷新</button>
-          </div>
+        <div class="side-foot">
+          <span class="side-ver">v${escapeHtml(state.status?.version ?? "0.1.0")}</span>
+          <button type="button" class="btn-link" id="global-refresh">刷新</button>
         </div>
       </aside>
-      <main class="stage">
-        ${state.connError ? `<div class="callout err"><span>${escapeHtml(state.connError)}</span></div>` : ""}
-        ${state.notice ? `<div class="toast ${state.notice.kind}"><span>${escapeHtml(state.notice.text)}</span><button type="button" class="btn-icon" id="notice-close">×</button></div>` : ""}
-        <div id="view-host">${stageHtml}</div>
+      <main class="main">
+        ${state.connError ? `<div class="notice-bar err">${escapeHtml(state.connError)}</div>` : ""}
+        <div id="view-host">${viewHtml}</div>
       </main>
     </div>
+    ${state.notice ? `<div class="toast ${state.notice.kind}">${escapeHtml(state.notice.text)}</div>` : ""}
+    ${renderCreateModal()}
     ${tokenModal}
   `;
 
   root.querySelectorAll<HTMLButtonElement>("[data-nav]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.dataset.nav as "overview" | "channels" | "agents" | "logs";
-      navigate({ name: target });
-    });
+    btn.addEventListener("click", () => navigate({ name: btn.dataset.nav as "home" | "sessions" | "agents" | "logs" | "settings" }));
   });
-  root.querySelector<HTMLButtonElement>("#global-refresh-btn")?.addEventListener("click", () => void refreshAll());
-  root.querySelector<HTMLButtonElement>("#open-token-btn")?.addEventListener("click", () => {
-    state.showTokenModal = true;
-    render();
+  root.querySelector<HTMLButtonElement>("#global-refresh")?.addEventListener("click", () => void refreshAll());
+  root.querySelector<HTMLButtonElement>("#create-conn-cancel")?.addEventListener("click", () => { state.showCreateModal = false; render(); });
+  root.querySelector<HTMLSelectElement>("#modal-driver-select")?.addEventListener("change", (ev) => {
+    const ep = (ev.currentTarget as HTMLSelectElement).selectedOptions[0]?.dataset.ep ?? "";
+    const input = root.querySelector<HTMLInputElement>("#modal-ep-input");
+    if (ep && input) input.value = ep;
   });
-  root.querySelector<HTMLButtonElement>("#token-cancel")?.addEventListener("click", () => {
-    state.showTokenModal = false;
-    render();
-  });
-  root.querySelector<HTMLButtonElement>("#token-clear")?.addEventListener("click", () => {
-    setApiToken("");
-    state.showTokenModal = false;
-    reconnectWsNow();
-    void refreshAll();
-  });
-  root.querySelector<HTMLFormElement>("#token-modal-form")?.addEventListener("submit", (ev) => {
+  root.querySelector<HTMLFormElement>("#create-conn-form")?.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const val = root.querySelector<HTMLInputElement>("#token-input")?.value ?? "";
-    setApiToken(val);
+    const fd = new FormData(ev.currentTarget as HTMLFormElement);
+    const id = String(fd.get("id") ?? "").trim();
+    void noemaApi.createChannel({
+      id, protocol: "onebot_v11", driver: String(fd.get("driver") ?? "deepsuki"),
+      endpoint: String(fd.get("endpoint") ?? "").trim(),
+      access_token: String(fd.get("access_token") ?? "").trim(),
+      admin_url: String(fd.get("admin_url") ?? "").trim(),
+      require_mention_in_group: fd.get("require_mention_in_group") === "on",
+      enabled: true,
+    }).then(async () => {
+      state.showCreateModal = false;
+      await refreshAll();
+      setNotice("ok", `已创建连接 ${id}`);
+    }).catch((err) => setNotice("err", errorMessage(err)));
+  });
+  root.querySelector<HTMLButtonElement>("#token-cancel")?.addEventListener("click", () => { state.showTokenModal = false; render(); });
+  root.querySelector<HTMLButtonElement>("#token-clear")?.addEventListener("click", () => { setApiToken(""); state.showTokenModal = false; reconnectWsNow(); void refreshAll(); });
+  root.querySelector<HTMLFormElement>("#token-form")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    setApiToken(root.querySelector<HTMLInputElement>("#token-input")?.value ?? "");
     state.showTokenModal = false;
     reconnectWsNow();
     void refreshAll();
-  });
-  root.querySelector<HTMLButtonElement>("#notice-close")?.addEventListener("click", () => {
-    state.notice = null;
-    render();
   });
 
   const host = root.querySelector<HTMLDivElement>("#view-host")!;
-  const cb = {
-    onMutated: async (msg: string) => {
-      await refreshAll();
-      if (msg) setNotice("ok", msg);
-    },
-    onError: (msg: string) => setNotice("err", msg),
-    onRerender: () => render(),
-  };
+  const cb = { onMutated: async (msg: string) => { await refreshAll(); if (msg) setNotice("ok", msg); }, onError: (msg: string) => setNotice("err", msg), onRerender: () => render() };
 
-  if (state.route.name === "overview") bindOverviewView(host);
-  else if (state.route.name === "channels") bindChannelsView(host, state, cb);
+  if (state.route.name === "home") bindHomeView(host, state, () => render(), () => { state.showCreateModal = true; render(); });
+  else if (state.route.name === "sessions") bindSessionsView(host, cb);
   else if (state.route.name === "channel") bindChannelDetailView(host, state, state.route.id, cb);
   else if (state.route.name === "agents") bindAgentsView(host, state, cb);
   else if (state.route.name === "agent") bindAgentDetailView(host, state, state.route.id, cb);
-  else bindLogsView(host, state, cb);
+  else if (state.route.name === "logs") bindLogsView(host, state, cb);
+  else bindSettingsView(host, cb);
 }
 
 window.addEventListener("hashchange", () => {
-  const prevRoute = state.route;
+  const prev = state.route;
   state.route = parseHash(window.location.hash);
-  if (state.route.name === "agent" && (prevRoute.name !== "agent" || prevRoute.id !== state.route.id)) {
-    state.personaLoadedFor = null;
-  }
+  if (state.route.name === "agent" && (prev.name !== "agent" || prev.id !== state.route.id)) state.personaLoadedFor = null;
   maybeLoadPersona();
   render();
 });

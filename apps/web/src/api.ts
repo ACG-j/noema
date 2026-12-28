@@ -14,6 +14,20 @@ export interface ChannelRuntimeState {
   upstream_connected: boolean;
 }
 
+export interface RuntimeStats {
+  received: number;
+  replied: number;
+  errors: number;
+  skipped: number;
+  started_at_ms: number;
+}
+
+export interface SettingsSnapshot {
+  default_agent_id: string;
+  api_token_set: boolean;
+  cors_origins: string[];
+}
+
 export interface StatusSnapshot {
   service: string;
   version: string;
@@ -27,6 +41,7 @@ export interface StatusSnapshot {
   enabled_channels: string[];
   enabled_agents: string[];
   channel_states: ChannelRuntimeState[];
+  stats: RuntimeStats;
 }
 
 export interface ChannelConfig {
@@ -107,7 +122,8 @@ export interface LogEntry {
 }
 
 export interface DispatchRequest {
-  channel_id: string;
+  channel_id?: string;
+  agent_id?: string;
   chat_id: string;
   chat_type: "private" | "group";
   sender_id: string;
@@ -206,6 +222,9 @@ export function eventsWsUrl(): string {
 export const noemaApi = {
   health: () => requestJson<HealthResponse>("/health"),
   capabilities: () => requestJson<CapabilitiesSnapshot>("/capabilities"),
+  settings: () => requestJson<SettingsSnapshot>("/settings"),
+  patchSettings: (patch: { default_agent_id?: string; api_token?: string; cors_origins?: string[] }) =>
+    requestJson<SettingsSnapshot>("/settings", { method: "PATCH", body: JSON.stringify(patch) }),
   status: () => requestJson<StatusSnapshot>("/status"),
   channels: () => requestJson<ChannelConfig[]>("/channels"),
   createChannel: (payload: Partial<ChannelConfig>) =>

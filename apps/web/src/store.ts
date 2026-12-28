@@ -7,16 +7,18 @@ import type {
   ChannelRuntimeState,
   LogEntry,
   SessionView,
+  SettingsSnapshot,
   StatusSnapshot,
 } from "./api";
 
 export type Route =
-  | { name: "overview" }
-  | { name: "channels" }
+  | { name: "home" }
+  | { name: "sessions" }
   | { name: "channel"; id: string }
   | { name: "agents" }
   | { name: "agent"; id: string; sub: "settings" | "persona" | "chat" | "activity" }
-  | { name: "logs" };
+  | { name: "logs" }
+  | { name: "settings" };
 
 export interface ChatBubble {
   role: "user" | "assistant" | "error";
@@ -27,6 +29,7 @@ export interface ChatBubble {
 export interface AppState {
   route: Route;
   capabilities: CapabilitiesSnapshot;
+  settings: SettingsSnapshot;
   status: StatusSnapshot | null;
   channels: ChannelConfig[];
   agents: AgentConfig[];
@@ -36,9 +39,10 @@ export interface AppState {
   connError: string | null;
   authRequired: boolean;
   showTokenModal: boolean;
-  notice: { kind: "ok" | "err"; text: string } | null;
-  showCreateChannel: boolean;
+  showCreateModal: boolean;
   showCreateAgent: boolean;
+  notice: { kind: "ok" | "err"; text: string } | null;
+  logMode: "activity" | "raw";
   logLevel: string;
   logQuery: string;
   logPaused: boolean;
@@ -48,7 +52,6 @@ export interface AppState {
   personaLoading: boolean;
   chatByAgent: Record<string, ChatBubble[]>;
   chatBusy: boolean;
-  chatChannelByAgent: Record<string, string>;
   chatDraftByAgent: Record<string, string>;
 }
 
@@ -56,6 +59,7 @@ export function createInitialState(): AppState {
   return {
     route: parseHash(window.location.hash),
     capabilities: { agent_kinds: [], channel_drivers: [] },
+    settings: { default_agent_id: "", api_token_set: false, cors_origins: [] },
     status: null,
     channels: [],
     agents: [],
@@ -65,9 +69,10 @@ export function createInitialState(): AppState {
     connError: null,
     authRequired: false,
     showTokenModal: false,
-    notice: null,
-    showCreateChannel: false,
+    showCreateModal: false,
     showCreateAgent: false,
+    notice: null,
+    logMode: "activity",
     logLevel: "all",
     logQuery: "",
     logPaused: false,
@@ -77,7 +82,6 @@ export function createInitialState(): AppState {
     personaLoading: false,
     chatByAgent: {},
     chatBusy: false,
-    chatChannelByAgent: {},
     chatDraftByAgent: {},
   };
 }
@@ -85,8 +89,8 @@ export function createInitialState(): AppState {
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "").split("?")[0];
   const segs = raw.split("/").filter(Boolean).map(decodeURIComponent);
+  if (segs[0] === "sessions") return { name: "sessions" };
   if (segs[0] === "channels" && segs[1]) return { name: "channel", id: segs[1] };
-  if (segs[0] === "channels") return { name: "channels" };
   if (segs[0] === "agents" && segs[1]) {
     const sub = segs[2];
     const valid = sub === "persona" || sub === "chat" || sub === "activity" ? sub : "settings";
@@ -94,23 +98,32 @@ export function parseHash(hash: string): Route {
   }
   if (segs[0] === "agents") return { name: "agents" };
   if (segs[0] === "logs") return { name: "logs" };
-  return { name: "overview" };
+  if (segs[0] === "settings") return { name: "settings" };
+  return { name: "home" };
 }
 
 export function navigate(route: Route): void {
   let hash = "#/";
-  if (route.name === "channels") hash = "#/channels";
+  if (route.name === "sessions") hash = "#/sessions";
   else if (route.name === "channel") hash = `#/channels/${encodeURIComponent(route.id)}`;
   else if (route.name === "agents") hash = "#/agents";
   else if (route.name === "agent") {
-    const suffix = route.sub === "settings" ? "" : `/${route.sub}`;
-    hash = `#/agents/${encodeURIComponent(route.id)}${suffix}`;
+    hash = `#/agents/${encodeURIComponent(route.id)}${route.sub === "settings" ? "" : `/${route.sub}`}`;
   } else if (route.name === "logs") hash = "#/logs";
+  else if (route.name === "settings") hash = "#/settings";
   if (window.location.hash !== hash) window.location.hash = hash;
 }
 
 export function agentCap(state: AppState, kind: string): AgentCapabilities | undefined {
   return state.capabilities.agent_kinds.find((k) => k.kind === kind);
+}
+
+export function visibleAgents(state: AppState): AgentConfig[] {
+  return state.agents.filter((a) => !agentCap(state, a.kind)?.is_relay);
+}
+
+export function relayAgents(state: AppState): AgentConfig[] {
+  return state.agents.filter((a) => Boolean(agentCap(state, a.kind)?.is_relay));
 }
 
 export function channelDriverInfo(state: AppState, driver: string): ChannelDriverInfo | undefined {

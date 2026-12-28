@@ -47,6 +47,7 @@ struct AppConfig {
     std::string sessions_file{};
     std::string api_token{};
     std::vector<std::string> cors_origins{};
+    std::string default_agent_id{};
     std::vector<ChannelConfig> channels{};
     std::vector<AgentConfig> agents{};
 };
@@ -98,6 +99,7 @@ struct ChannelRuntimeState {
 
 struct DispatchRequest {
     std::string channel_id{};
+    std::string agent_id{};
     std::string chat_id{"debug"};
     std::string chat_type{"private"};
     std::string sender_id{"local"};
@@ -150,6 +152,20 @@ struct CapabilitiesSnapshot {
     std::vector<ChannelDriverView> channel_drivers{};
 };
 
+struct RuntimeStats {
+    std::uint64_t received{0};
+    std::uint64_t replied{0};
+    std::uint64_t errors{0};
+    std::uint64_t skipped{0};
+    std::int64_t started_at_ms{0};
+};
+
+struct SettingsSnapshot {
+    std::string default_agent_id{};
+    bool api_token_set{false};
+    std::vector<std::string> cors_origins{};
+};
+
 struct StatusSnapshot {
     std::string service{"noema"};
     std::string version{"0.1.0"};
@@ -163,6 +179,7 @@ struct StatusSnapshot {
     std::vector<std::string> enabled_channels{};
     std::vector<std::string> enabled_agents{};
     std::vector<ChannelRuntimeState> channel_states{};
+    RuntimeStats stats{};
 };
 
 [[nodiscard]] std::expected<void, std::string> write_file_atomic(
@@ -199,6 +216,7 @@ std::expected<std::string, std::string> to_json(const LogEntry& entry);
 std::expected<std::string, std::string> to_json(const std::vector<LogEntry>& entries);
 
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot);
+std::expected<std::string, std::string> to_json(const SettingsSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const IncomingMessage& msg);
 std::expected<IncomingMessage, std::string> parse_incoming_json(std::string_view json_text);

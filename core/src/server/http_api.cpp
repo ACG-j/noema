@@ -217,7 +217,12 @@ private:
 };
 
 ControlServer::ControlServer(noema::model::AppConfig config, noema::router::Router& router)
-    : config_(std::move(config)), router_(router), events_(detail::make_event_hub()) {}
+    : config_(std::move(config)),
+      router_(router),
+      started_at_ms_(std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count()),
+      events_(detail::make_event_hub()) {}
 
 ControlServer::~ControlServer() {
     stop();
@@ -269,6 +274,13 @@ noema::model::StatusSnapshot ControlServer::snapshot_locked() const {
             });
         }
     }
+    snap.stats = noema::model::RuntimeStats{
+        .received = stat_received_.load(std::memory_order_relaxed),
+        .replied = stat_replied_.load(std::memory_order_relaxed),
+        .errors = stat_errors_.load(std::memory_order_relaxed),
+        .skipped = stat_skipped_.load(std::memory_order_relaxed),
+        .started_at_ms = started_at_ms_,
+    };
     return snap;
 }
 

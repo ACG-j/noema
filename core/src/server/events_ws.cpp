@@ -263,6 +263,14 @@ void ControlServer::broadcast_log(const noema::model::LogEntry& entry) {
 }
 
 void ControlServer::broadcast_dispatch(const noema::model::DispatchResponse& response) {
+    stat_received_.fetch_add(1, std::memory_order_relaxed);
+    if (!response.error.empty()) {
+        stat_errors_.fetch_add(1, std::memory_order_relaxed);
+    } else if (response.skipped) {
+        stat_skipped_.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        stat_replied_.fetch_add(1, std::memory_order_relaxed);
+    }
     if (!events_) {
         return;
     }

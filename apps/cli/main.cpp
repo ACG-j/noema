@@ -35,7 +35,8 @@ std::filesystem::path resolve_sessions_path(const std::filesystem::path& cfg_pat
 
 noema::server::RuntimeHooks wire_runtime_hooks(
     noema::runtime::Dispatcher& dispatcher,
-    noema::agent::Registry& registry) {
+    noema::agent::Registry& registry,
+    noema::router::Router& router) {
     return noema::server::RuntimeHooks{
         .channel_states = [&dispatcher] { return dispatcher.channel_states(); },
         .connected_channels = [&dispatcher] { return dispatcher.connected_channel_count(); },
@@ -49,7 +50,75 @@ noema::server::RuntimeHooks wire_runtime_hooks(
         .on_agent_removed = [&registry](std::string_view id) {
             (void)registry.remove(id);
         },
-        .on_dispatch = [&dispatcher](const noema::model::DispatchRequest& req) {
+        .on_dispatch = [&dispatcher, &registry, &router](const noema::model::DispatchRequest& req) {
+            if (!req.agent_id.empty()) {
+                std::string channel_key = req.channel_id.empty() ? ("direct:" + req.agent_id) : req.channel_id;
+                std::string chat_id = req.chat_id.empty() ? std::string{"console"} : req.chat_id;
+                if (req.text == "/new") {
+                    router.delete_session_by_key(channel_key + ":" + chat_id);
+                    return noema::model::DispatchResponse{
+                        .ok = true,
+                        .channel_id = std::move(channel_key),
+                        .chat_id = std::move(chat_id),
+                        .agent_id = req.agent_id,
+                        .reply_text = "已开启新对话",
+                    };
+                }
+                auto driver = registry.find_shared(req.agent_id);
+                if (!driver) {
+                    return noema::model::DispatchResponse{
+                        .ok = false,
+                        .channel_id = std::move(channel_key),
+                        .chat_id = std::move(chat_id),
+                        .agent_id = req.agent_id,
+                        .error = "agent driver not enabled or registered: " + req.agent_id,
+                    };
+                }
+                auto ag_cfg = registry.find_config(req.agent_id);
+                std::string sys_prompt;
+                if (ag_cfg && !ag_cfg->persona_file.empty()) {
+                    if (auto cap = noema::agent::agent_capabilities_for(ag_cfg->kind);
+                        cap && cap->supports_persona_file && std::filesystem::exists(ag_cfg->persona_file)) {
+                        if (auto loaded = noema::router::load_persona_file(ag_cfg->persona_file)) {
+                            sys_prompt = std::move(*loaded);
+                        }
+                    }
+                }
+                auto prev_sid = router.find_session(channel_key, chat_id).value_or(std::string{});
+                auto reply = driver->invoke(noema::agent::InvokeContext{
+                    .session_id = prev_sid,
+                    .system_prompt = std::move(sys_prompt),
+                    .message = noema::model::IncomingMessage{
+                        .channel_id = channel_key,
+                        .chat_id = chat_id,
+                        .chat_type = req.chat_type,
+                        .sender_id = req.sender_id,
+                        .sender_name = req.sender_name,
+                        .text = req.text,
+                        .mentioned_self = true,
+                    },
+                });
+                if (!reply) {
+                    return noema::model::DispatchResponse{
+                        .ok = false,
+                        .channel_id = std::move(channel_key),
+                        .chat_id = std::move(chat_id),
+                        .agent_id = req.agent_id,
+                        .error = reply.error(),
+                    };
+                }
+                if (!reply->session_id.empty()) {
+                    router.update_session(channel_key, chat_id, reply->session_id);
+                }
+                return noema::model::DispatchResponse{
+                    .ok = true,
+                    .channel_id = std::move(channel_key),
+                    .chat_id = std::move(chat_id),
+                    .agent_id = req.agent_id,
+                    .session_id = reply->session_id.empty() ? prev_sid : reply->session_id,
+                    .reply_text = std::move(reply->text),
+                };
+            }
             auto res = dispatcher.process_sync(
                 noema::model::IncomingMessage{
                     .channel_id = req.channel_id,
@@ -198,7 +267,7 @@ int cmd_serve(const ParsedArgs& parsed) {
         return 1;
     }
 
-    server.set_runtime_hooks(wire_runtime_hooks(dispatcher, registry));
+    server.set_runtime_hooks(wire_runtime_hooks(dispatcher, registry, router));
 
     auto port = server.start_async(io);
     if (!port) {

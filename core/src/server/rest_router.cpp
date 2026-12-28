@@ -362,6 +362,9 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
     if (resource == "logs") {
         return handle_logs(request, match);
     }
+    if (resource == "settings") {
+        return handle_settings(request, match);
+    }
     if (resource == "events" && segs.size() == 3) {
         if (request.method != "GET") return error_response(405, "method_not_allowed");
         return error_response(426, "upgrade_required", "connect via WebSocket to /api/v1/events");

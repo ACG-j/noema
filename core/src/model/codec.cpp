@@ -184,6 +184,10 @@ std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snap
     return encode_pretty(snapshot);
 }
 
+std::expected<std::string, std::string> to_json(const SettingsSnapshot& snapshot) {
+    return encode_pretty(snapshot);
+}
+
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot) {
     return encode_pretty(snapshot);
 }

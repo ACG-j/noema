@@ -3,6 +3,7 @@ module noema.server;
 import std;
 import noema.model;
 import noema.router;
+import mcpplibs.mwrap.glaze;
 
 namespace noema::server {
 
@@ -261,13 +262,82 @@ HttpResponseData ControlServer::handle_logs(const HttpRequestData& request, cons
     return json_err(405, "method_not_allowed");
 }
 
+HttpResponseData ControlServer::handle_settings(const HttpRequestData& request, const RouteMatch& match) {
+    if (match.segments.size() != 3) {
+        return json_err(404, "not_found");
+    }
+    std::scoped_lock lock{mutex_};
+    if (request.method == "GET") {
+        noema::model::SettingsSnapshot snap{
+            .default_agent_id = config_.default_agent_id,
+            .api_token_set = !config_.api_token.empty(),
+            .cors_origins = config_.cors_origins,
+        };
+        auto encoded = noema::model::to_json(snap);
+        return encoded ? json_ok(200, std::move(*encoded)) : json_err(500, "serialize_failed");
+    }
+    if (request.method == "PATCH") {
+        glz::generic doc{};
+        if (auto ec = glz::read_json(doc, request.body); ec || !doc.is_object()) {
+            return json_err(400, "invalid_settings_payload", "expected JSON object");
+        }
+        const auto& obj = doc.get_object();
+        auto prev = config_;
+        if (auto it = obj.find("default_agent_id"); it != obj.end()) {
+            if (!it->second.is_string()) {
+                return json_err(400, "invalid_settings_payload", "default_agent_id must be a string");
+            }
+            const auto& next_id = it->second.get_string();
+            if (!next_id.empty() &&
+                !std::ranges::any_of(config_.agents, [&](const auto& a) { return a.id == next_id; })) {
+                return json_err(400, "unknown_agent_id", "default_agent_id not found: " + next_id);
+            }
+            config_.default_agent_id = next_id;
+        }
+        if (auto it = obj.find("api_token"); it != obj.end()) {
+            if (!it->second.is_string()) {
+                return json_err(400, "invalid_settings_payload", "api_token must be a string");
+            }
+            config_.api_token = it->second.get_string();
+        }
+        if (auto it = obj.find("cors_origins"); it != obj.end()) {
+            if (!it->second.is_array()) {
+                return json_err(400, "invalid_settings_payload", "cors_origins must be an array");
+            }
+            std::vector<std::string> next_origins;
+            for (const auto& item : it->second.get_array()) {
+                if (!item.is_string()) {
+                    return json_err(400, "invalid_settings_payload", "cors_origins entries must be strings");
+                }
+                if (!item.get_string().empty()) {
+                    next_origins.push_back(item.get_string());
+                }
+            }
+            config_.cors_origins = std::move(next_origins);
+        }
+        if (auto committed = commit_config_locked(prev); !committed) {
+            return json_err(500, "settings_commit_failed", committed.error());
+        }
+        log("info", "control", "settings updated (default_agent=" +
+            (config_.default_agent_id.empty() ? std::string{"none"} : config_.default_agent_id) + ")");
+        noema::model::SettingsSnapshot snap{
+            .default_agent_id = config_.default_agent_id,
+            .api_token_set = !config_.api_token.empty(),
+            .cors_origins = config_.cors_origins,
+        };
+        auto encoded = noema::model::to_json(snap);
+        return encoded ? json_ok(200, std::move(*encoded)) : json_err(500, "serialize_failed");
+    }
+    return json_err(405, "method_not_allowed");
+}
+
 HttpResponseData ControlServer::handle_messages_dispatch(const HttpRequestData& request) {
     if (request.method != "POST") {
         return json_err(405, "method_not_allowed");
     }
     auto parsed = noema::model::parse_dispatch_request_json(request.body);
-    if (!parsed || parsed->channel_id.empty() || parsed->text.empty()) {
-        return json_err(400, "invalid_dispatch_payload", "channel_id and text are required");
+    if (!parsed || parsed->text.empty() || (parsed->channel_id.empty() && parsed->agent_id.empty())) {
+        return json_err(400, "invalid_dispatch_payload", "text and either channel_id or agent_id are required");
     }
 
     std::function<noema::model::DispatchResponse(const noema::model::DispatchRequest&)> fn;
