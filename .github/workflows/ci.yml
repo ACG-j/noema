@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Repo checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate example config JSON
+        run: python3 -m json.tool config/noema.example.json > /dev/null
+
+      - name: Enforce 600-line file limit
+        run: |
+          failed=0
+          while IFS= read -r -d '' file; do
+            lines=$(wc -l < "$file")
+            if [ "$lines" -gt 600 ]; then
+              echo "::error file=$file::File has $lines lines (hard limit is 600)"
+              failed=1
+            fi
+          done < <(git ls-files -z -- '*.cppm' '*.cpp' '*.ts' '*.css')
+          exit "$failed"
+
+  web:
+    name: Web console (TS + Vite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check and build
+        run: pnpm build
+
+  core:
+    name: Core build & tests (Linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mcpp-community/setup-mcpp@v1
+        with:
+          mirror: GLOBAL
+          cache: true
+
+      - name: Build core and CLI
+        run: mcpp build
+
+      - name: Run unit and integration tests
+        run: mcpp test
+
+  openkal:
+    name: OpenKAL dual-arch .okb pack
+    needs: [checks, web, core]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mcpp-community/setup-mcpp@v1
+        with:
+          mirror: GLOBAL
+          cache: true
+
+      - name: Pack x86_64 + aarch64 OpenKAL bundle
+        run: mcpp pack noema --target x86_64-openkal --target aarch64-openkal --pkg-format okb
+
+      - name: Smoke-test packed .okb with okrun
+        run: |
+          okb=$(ls -1 target/dist/noema-*.okb | head -n 1)
+          test -f "$okb"
+          okrun_bin="$(command -v okrun || true)"
+          if [ -z "$okrun_bin" ] && [ -x "$HOME/.mcpp/registry/subos/default/bin/okrun" ]; then
+            okrun_bin="$HOME/.mcpp/registry/subos/default/bin/okrun"
+          fi
+          if [ -z "$okrun_bin" ]; then
+            echo "::error::okrun not found to verify $okb"
+            exit 1
+          fi
+          "$okrun_bin" "$okb" version
+          "$okrun_bin" "$okb" status -c config/noema.example.json | python3 -m json.tool > /dev/null
