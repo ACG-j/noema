@@ -110,6 +110,55 @@ export interface LogEntry {
   message: string;
 }
 
+export interface ManagedServiceState {
+  id: string;
+  label: string;
+  role: string;
+  kind: string;
+  unit: string;
+  subos_name: string;
+  admin_url: string;
+  note: string;
+  running: boolean;
+  can_start: boolean;
+  can_stop: boolean;
+  can_restart: boolean;
+  peer_connected: boolean;
+  peer_id: string;
+  peer_impl: string;
+  peer_version: string;
+  status_text: string;
+  error: string;
+}
+
+export interface ServiceLogsResponse {
+  id: string;
+  source: string;
+  content: string;
+}
+
+export interface SubOsEntry {
+  name: string;
+  dir: string;
+  kind: string;
+  view: string;
+  commands: number;
+  packages: number;
+}
+
+export interface SubOsListResponse {
+  entries: SubOsEntry[];
+}
+
+export interface SubOsSession {
+  id: string;
+  instance: string;
+  backend: string;
+  started: string;
+  sandbox_pid: number;
+  detached: boolean;
+}
+
 export interface DispatchRequest {
   channel_id?: string;
   agent_id?: string;
@@ -253,6 +302,17 @@ export const noemaApi = {
     return requestJson<LogEntry[]>(`/logs?${qs.toString()}`);
   },
   clearLogs: () => requestVoid("/logs", { method: "DELETE" }),
+  services: () => requestJson<ManagedServiceState[]>("/services"),
+  serviceAction: (id: string, action: "start" | "stop" | "restart") =>
+    requestJson<ManagedServiceState>(`/services/${encodeURIComponent(id)}/${action}`, { method: "POST" }),
+  serviceLogs: (id: string, lines = 80) =>
+    requestJson<ServiceLogsResponse>(`/services/${encodeURIComponent(id)}/logs?lines=${lines}`),
+  subosList: () => requestJson<SubOsListResponse>("/subos"),
+  subosPs: () => requestJson<SubOsSession[]>("/subos/ps"),
+  subosLogs: (name: string, lines = 80) =>
+    requestJson<ServiceLogsResponse>(`/subos/${encodeURIComponent(name)}/logs?lines=${lines}`),
+  subosStop: (name: string) =>
+    requestVoid(`/subos/${encodeURIComponent(name)}/stop`, { method: "POST" }),
   dispatch: (payload: DispatchRequest) =>
     requestJson<DispatchResponse>("/messages/dispatch", {
       method: "POST",

@@ -1,0 +1,448 @@
+module noema.server;
+
+import std;
+import noema.model;
+import noema.process;
+import noema.subos;
+import mcpplibs.mwrap.glaze;
+
+namespace noema::server::detail {
+
+struct PeerStatusFile {
+    std::optional<bool> connected{};
+    std::optional<std::string> self_id{};
+    std::optional<std::string> implementation{};
+    std::optional<std::string> version{};
+};
+
+struct GenericStatusFile {
+    std::optional<bool> running{};
+    std::optional<bool> connected{};
+    std::optional<std::int64_t> pid{};
+    std::optional<std::string> self_id{};
+    std::optional<std::string> implementation{};
+    std::optional<std::string> version{};
+    std::optional<PeerStatusFile> napcat{};
+    std::optional<PeerStatusFile> peer{};
+};
+
+}  // namespace noema::server::detail
+
+namespace noema::server {
+
+namespace {
+
+std::string json_escape_svc(std::string_view text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (char c : text) {
+        switch (c) {
+            case '"': out.append("\\\""); break;
+            case '\\': out.append("\\\\"); break;
+            case '\n': out.append("\\n"); break;
+            case '\r': out.append("\\r"); break;
+            case '\t': out.append("\\t"); break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
+HttpResponseData svc_json(unsigned int status, std::string body) {
+    return HttpResponseData{
+        .status = status,
+        .content_type = "application/json; charset=utf-8",
+        .body = std::move(body),
+    };
+}
+
+HttpResponseData svc_error(unsigned int status, std::string_view code, std::string_view message = {}) {
+    std::string body = R"({"error":")" + json_escape_svc(code) + "\"";
+    if (!message.empty()) {
+        body += R"(,"message":")" + json_escape_svc(message) + "\"";
+    }
+    body += "}";
+    return svc_json(status, std::move(body));
+}
+
+std::string trim_copy(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
+        s.remove_suffix(1);
+    }
+    return std::string{s};
+}
+
+std::filesystem::path expand_home_path(std::string_view raw) {
+    if (raw.starts_with("~/")) {
+        if (const char* home = std::getenv("HOME"); home && *home != '\0') {
+            return std::filesystem::path{home} / raw.substr(2);
+        }
+    }
+    return std::filesystem::path{raw};
+}
+
+std::size_t parse_lines_query(std::string_view query, std::size_t fallback = 80) {
+    std::string_view target = "lines=";
+    while (!query.empty()) {
+        auto amp = query.find('&');
+        auto part = amp == std::string_view::npos ? query : query.substr(0, amp);
+        if (part.starts_with(target)) {
+            auto val_str = part.substr(target.size());
+            std::size_t val = 0;
+            auto [ptr, ec] = std::from_chars(val_str.data(), val_str.data() + val_str.size(), val);
+            if (ec == std::errc{} && ptr == val_str.data() + val_str.size()) {
+                return std::clamp<std::size_t>(val, 1, 500);
+            }
+        }
+        if (amp == std::string_view::npos) break;
+        query.remove_prefix(amp + 1);
+    }
+    return fallback;
+}
+
+std::string tail_file_lines(const std::filesystem::path& path, std::size_t max_lines) {
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) {
+        return {};
+    }
+    std::deque<std::string> ring;
+    std::string line;
+    while (std::getline(ifs, line)) {
+        if (ring.size() >= max_lines) ring.pop_front();
+        ring.push_back(std::move(line));
+    }
+    std::string out;
+    for (const auto& l : ring) {
+        out.append(l);
+        out.push_back('\n');
+    }
+    return out;
+}
+
+bool is_safe_name(std::string_view name) {
+    if (name.empty() || name.size() > 128 || name.front() == '-') return false;
+    return std::ranges::all_of(name, [](unsigned char c) {
+        return std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '@';
+    });
+}
+
+void apply_status_file(const noema::model::ManagedServiceConfig& cfg, noema::model::ManagedServiceState& st) {
+    if (cfg.status_file.empty()) return;
+    auto path = expand_home_path(cfg.status_file);
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) return;
+    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    detail::GenericStatusFile parsed{};
+    constexpr auto kOpts = glz::opts{.error_on_unknown_keys = false};
+    if (glz::read<kOpts>(parsed, content)) {
+        return;
+    }
+    if (const auto& peer = parsed.peer ? parsed.peer : parsed.napcat; peer.has_value()) {
+        st.peer_connected = peer->connected.value_or(false);
+        st.peer_id = peer->self_id.value_or("");
+        st.peer_impl = peer->implementation.value_or("");
+        st.peer_version = peer->version.value_or("");
+    } else {
+        st.peer_connected = parsed.connected.value_or(false);
+        st.peer_id = parsed.self_id.value_or("");
+        st.peer_impl = parsed.implementation.value_or("");
+        st.peer_version = parsed.version.value_or("");
+    }
+    if (cfg.kind == "command" && cfg.status_args.empty()) {
+        if (parsed.running.has_value()) {
+            st.running = *parsed.running;
+        } else if (parsed.pid.has_value() && *parsed.pid > 0) {
+            std::error_code ec;
+            st.running = std::filesystem::exists("/proc/" + std::to_string(*parsed.pid), ec);
+        }
+    }
+}
+
+noema::model::ManagedServiceState probe_service(const noema::model::ManagedServiceConfig& cfg) {
+    noema::model::ManagedServiceState st{
+        .id = cfg.id,
+        .label = cfg.label.empty() ? cfg.id : cfg.label,
+        .role = cfg.role,
+        .kind = cfg.kind,
+        .unit = cfg.unit,
+        .subos_name = cfg.subos_name,
+        .admin_url = cfg.admin_url,
+        .note = cfg.note,
+    };
+
+    if (cfg.kind == "systemd_user") {
+        st.can_start = !cfg.unit.empty();
+        st.can_stop = !cfg.unit.empty();
+        st.can_restart = !cfg.unit.empty();
+        if (!is_safe_name(cfg.unit)) {
+            st.error = "invalid unit name";
+            return st;
+        }
+        auto res = noema::process::run_capture(noema::process::RunSpec{
+            .executable = "systemctl",
+            .args = {"--user", "is-active", cfg.unit},
+        });
+        if (!res) {
+            st.error = res.error();
+            return st;
+        }
+        st.status_text = trim_copy(res->stdout_text);
+        st.running = (res->exit_code == 0 && st.status_text == "active");
+        if (st.running) {
+            apply_status_file(cfg, st);
+        }
+        return st;
+    }
+
+    if (cfg.kind == "subos") {
+        st.can_stop = !cfg.subos_name.empty();
+        if (!is_safe_name(cfg.subos_name)) {
+            st.error = "invalid subos name";
+            return st;
+        }
+        noema::subos::Manager mgr;
+        auto running = mgr.is_running(cfg.subos_name);
+        if (!running) {
+            st.error = running.error();
+            return st;
+        }
+        st.running = *running;
+        st.status_text = st.running ? "running" : "stopped";
+        return st;
+    }
+
+    // kind == "command"
+    st.can_start = !cfg.command.empty() && !cfg.start_args.empty();
+    st.can_stop = !cfg.command.empty() && !cfg.stop_args.empty();
+    st.can_restart = !cfg.command.empty() && !cfg.restart_args.empty();
+    if (!cfg.command.empty() && !cfg.status_args.empty()) {
+        auto res = noema::process::run_capture(noema::process::RunSpec{
+            .executable = cfg.command,
+            .args = cfg.status_args,
+        });
+        if (!res) {
+            st.error = res.error();
+            return st;
+        }
+        st.running = (res->exit_code == 0);
+        st.status_text = trim_copy(res->stdout_text);
+    }
+    apply_status_file(cfg, st);
+    if (!st.running) {
+        st.peer_connected = false;
+    }
+    return st;
+}
+
+std::expected<void, std::string> run_service_action(
+    const noema::model::ManagedServiceConfig& cfg,
+    std::string_view action) {
+    if (cfg.kind == "systemd_user") {
+        if (!is_safe_name(cfg.unit)) {
+            return std::unexpected("invalid systemd unit name");
+        }
+        auto res = noema::process::run_capture(noema::process::RunSpec{
+            .executable = "systemctl",
+            .args = {"--user", std::string{action}, cfg.unit},
+        });
+        if (!res) return std::unexpected(res.error());
+        if (res->exit_code != 0) {
+            return std::unexpected(trim_copy(res->stderr_text.empty() ? res->stdout_text : res->stderr_text));
+        }
+        return {};
+    }
+
+    if (cfg.kind == "subos") {
+        if (action != "stop") {
+            return std::unexpected("subos entry without systemd unit only supports stop");
+        }
+        if (!is_safe_name(cfg.subos_name)) {
+            return std::unexpected("invalid subos name");
+        }
+        noema::subos::Manager mgr;
+        auto res = mgr.stop(cfg.subos_name);
+        if (!res) return std::unexpected(res.error());
+        return {};
+    }
+
+    if (cfg.command.empty()) {
+        return std::unexpected("service command is empty");
+    }
+    const std::vector<std::string>* args = nullptr;
+    if (action == "start") args = &cfg.start_args;
+    else if (action == "stop") args = &cfg.stop_args;
+    else if (action == "restart") args = &cfg.restart_args;
+    if (!args || args->empty()) {
+        return std::unexpected("action '" + std::string{action} + "' is not configured for service '" + cfg.id + "'");
+    }
+    auto res = noema::process::run_capture(noema::process::RunSpec{
+        .executable = cfg.command,
+        .args = *args,
+    });
+    if (!res) return std::unexpected(res.error());
+    if (res->exit_code != 0) {
+        return std::unexpected(trim_copy(res->stderr_text.empty() ? res->stdout_text : res->stderr_text));
+    }
+    return {};
+}
+
+noema::model::ServiceLogsResponse read_service_logs(
+    const noema::model::ManagedServiceConfig& cfg,
+    std::size_t lines) {
+    noema::model::ServiceLogsResponse resp{.id = cfg.id};
+    if (cfg.kind == "systemd_user" && is_safe_name(cfg.unit)) {
+        resp.source = "journalctl:" + cfg.unit;
+        auto res = noema::process::run_capture(noema::process::RunSpec{
+            .executable = "journalctl",
+            .args = {"--user", "-u", cfg.unit, "-n", std::to_string(lines), "--no-pager"},
+        });
+        resp.content = res ? res->stdout_text : res.error();
+        return resp;
+    }
+    if (cfg.kind == "subos" && is_safe_name(cfg.subos_name)) {
+        resp.source = "xlings:" + cfg.subos_name;
+        noema::subos::Manager mgr;
+        auto res = mgr.logs_tail(cfg.subos_name, lines);
+        resp.content = res ? *res : res.error();
+        return resp;
+    }
+    if (!cfg.log_file.empty()) {
+        auto path = expand_home_path(cfg.log_file);
+        resp.source = path.string();
+        resp.content = tail_file_lines(path, lines);
+        return resp;
+    }
+    if (!cfg.command.empty() && !cfg.logs_args.empty()) {
+        resp.source = cfg.command;
+        auto res = noema::process::run_capture(noema::process::RunSpec{
+            .executable = cfg.command,
+            .args = cfg.logs_args,
+        });
+        resp.content = res ? res->stdout_text : res.error();
+        return resp;
+    }
+    resp.source = "none";
+    return resp;
+}
+
+}  // namespace
+
+HttpResponseData ControlServer::handle_services(const HttpRequestData& request, const RouteMatch& match) {
+    const auto& segs = match.segments;  // ["api", "v1", "services", ...]
+    std::vector<noema::model::ManagedServiceConfig> services_copy;
+    {
+        std::scoped_lock lock{mutex_};
+        services_copy = config_.services;
+    }
+
+    if (segs.size() == 3) {
+        if (request.method != "GET") return svc_error(405, "method_not_allowed");
+        std::vector<noema::model::ManagedServiceState> states;
+        states.reserve(services_copy.size());
+        for (const auto& cfg : services_copy) {
+            states.push_back(probe_service(cfg));
+        }
+        auto encoded = noema::model::to_json(states);
+        if (!encoded) return svc_error(500, "serialize_failed");
+        return svc_json(200, std::move(*encoded));
+    }
+
+    const auto& id = segs[3];
+    auto it = std::ranges::find_if(services_copy, [&](const auto& s) { return s.id == id; });
+    if (it == services_copy.end()) {
+        return svc_error(404, "service_not_found");
+    }
+
+    if (segs.size() == 4) {
+        if (request.method != "GET") return svc_error(405, "method_not_allowed");
+        auto encoded = noema::model::to_json(probe_service(*it));
+        if (!encoded) return svc_error(500, "serialize_failed");
+        return svc_json(200, std::move(*encoded));
+    }
+
+    if (segs.size() == 5 && segs[4] == "logs") {
+        if (request.method != "GET") return svc_error(405, "method_not_allowed");
+        auto logs = read_service_logs(*it, parse_lines_query(match.query, 80));
+        auto encoded = noema::model::to_json(logs);
+        if (!encoded) return svc_error(500, "serialize_failed");
+        return svc_json(200, std::move(*encoded));
+    }
+
+    if (segs.size() == 5 && (segs[4] == "start" || segs[4] == "stop" || segs[4] == "restart")) {
+        if (request.method != "POST") return svc_error(405, "method_not_allowed");
+        const auto& action = segs[4];
+        if (auto res = run_service_action(*it, action); !res) {
+            log("error", "service", id + " " + action + " failed: " + res.error());
+            return svc_error(500, "service_action_failed", res.error());
+        }
+        log("info", "service", id + " action succeeded: " + action);
+        auto encoded = noema::model::to_json(probe_service(*it));
+        if (!encoded) return svc_error(500, "serialize_failed");
+        return svc_json(200, std::move(*encoded));
+    }
+
+    return svc_error(404, "not_found");
+}
+
+HttpResponseData ControlServer::handle_subos(const HttpRequestData& request, const RouteMatch& match) {
+    const auto& segs = match.segments;  // ["api", "v1", "subos", ...]
+    noema::subos::Manager mgr;
+
+    if (segs.size() == 3) {
+        if (request.method != "GET") return svc_error(405, "method_not_allowed");
+        auto raw = mgr.list_raw_json();
+        if (!raw) return svc_error(503, "xlings_unavailable", raw.error());
+        return svc_json(200, std::move(*raw));
+    }
+
+    if (segs.size() == 4 && segs[3] == "ps") {
+        if (request.method != "GET") return svc_error(405, "method_not_allowed");
+        auto raw = mgr.ps_raw_json_array();
+        if (!raw) return svc_error(503, "xlings_unavailable", raw.error());
+        return svc_json(200, std::move(*raw));
+    }
+
+    const auto& name = segs[3];
+    if (!is_safe_name(name)) {
+        return svc_error(400, "invalid_subos_name");
+    }
+
+    if (segs.size() == 5 && segs[4] == "config") {
+        if (request.method != "GET") return svc_error(405, "method_not_allowed");
+        auto raw = mgr.config_raw_json(name);
+        if (!raw) return svc_error(404, "subos_config_unavailable", raw.error());
+        return svc_json(200, std::move(*raw));
+    }
+
+    if (segs.size() == 5 && segs[4] == "logs") {
+        if (request.method != "GET") return svc_error(405, "method_not_allowed");
+        auto text = mgr.logs_tail(name, parse_lines_query(match.query, 80));
+        if (!text) return svc_error(500, "subos_logs_failed", text.error());
+        noema::model::ServiceLogsResponse resp{
+            .id = name,
+            .source = "xlings:" + name,
+            .content = std::move(*text),
+        };
+        auto encoded = noema::model::to_json(resp);
+        if (!encoded) return svc_error(500, "serialize_failed");
+        return svc_json(200, std::move(*encoded));
+    }
+
+    if (segs.size() == 5 && segs[4] == "stop") {
+        if (request.method != "POST") return svc_error(405, "method_not_allowed");
+        auto stopped = mgr.stop(name);
+        if (!stopped) {
+            log("error", "subos", "stop failed for " + name + ": " + stopped.error());
+            return svc_error(500, "subos_stop_failed", stopped.error());
+        }
+        log("info", "subos", "stopped session: " + name);
+        return svc_json(200, R"({"ok":true,"name":")" + json_escape_svc(name) + R"("})");
+    }
+
+    return svc_error(404, "not_found");
+}
+
+}  // namespace noema::server

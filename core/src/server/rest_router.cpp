@@ -352,12 +352,11 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
         if (request.method != "GET") return error_response(405, "method_not_allowed");
         return from_json_expected(noema::model::to_json(router_.list_bindings()));
     }
-    if (resource == "subos" && segs.size() == 3) {
-        if (request.method != "GET") return error_response(405, "method_not_allowed");
-        noema::subos::Manager mgr;
-        auto raw = mgr.list_raw_json();
-        if (!raw) return error_response(503, "xlings_unavailable", raw.error());
-        return json_response(200, std::move(*raw));
+    if (resource == "subos") {
+        return handle_subos(request, match);
+    }
+    if (resource == "services") {
+        return handle_services(request, match);
     }
     if (resource == "logs") {
         return handle_logs(request, match);

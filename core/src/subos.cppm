@@ -30,6 +30,17 @@ public:
     [[nodiscard]] std::expected<std::string, std::string> version() const;
     [[nodiscard]] std::expected<std::string, std::string> list_raw_json(
         const std::filesystem::path& project_dir = ".") const;
+    [[nodiscard]] std::expected<std::string, std::string> ps_raw_json_array(
+        std::string_view subos_name = {}) const;
+    [[nodiscard]] std::expected<std::string, std::string> config_raw_json(
+        std::string_view subos_name) const;
+    [[nodiscard]] std::expected<bool, std::string> is_running(
+        std::string_view subos_name) const;
+    [[nodiscard]] std::expected<std::string, std::string> stop(
+        std::string_view subos_name) const;
+    [[nodiscard]] std::expected<std::string, std::string> logs_tail(
+        std::string_view subos_name,
+        std::size_t lines = 80) const;
 
     [[nodiscard]] noema::process::RunSpec build_exec_spec(
         std::string_view subos_name,

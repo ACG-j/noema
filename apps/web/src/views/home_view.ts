@@ -35,11 +35,45 @@ export function renderHomeView(state: AppState): string {
     .join("");
 
   const recentLogs = state.logs.slice(-40).reverse();
+  const runningSvcCount = state.services.filter((s) => s.running).length;
+  const svcCards = state.services
+    .map((svc) => {
+      const dotCls = svc.error ? "err" : svc.running ? "ok" : "off";
+      const sub = svc.peer_connected
+        ? `${svc.peer_impl || "已连接"}${svc.peer_version ? ` ${svc.peer_version}` : ""}${svc.peer_id ? ` · ${svc.peer_id}` : ""}`
+        : svc.subos_name
+          ? `SubOS: ${svc.subos_name}`
+          : svc.note || svc.unit || "";
+      const badge = (svc.label[0] ?? "S").toUpperCase();
+      return `
+        <div class="conn-card">
+          <div class="conn-avatar">${escapeHtml(badge)}<i class="dot ${dotCls}"></i></div>
+          <div class="conn-info">
+            <div class="conn-name">${escapeHtml(svc.label)}</div>
+            <div class="conn-sub">${escapeHtml(sub)}</div>
+            <div class="conn-meta"><i class="dot ${dotCls}"></i><span>${svc.running ? "运行中" : "已停止"}</span></div>
+          </div>
+          <button type="button" class="icon-btn" title="管理服务" data-go-services="1">${GEAR_SVG}</button>
+        </div>`;
+    })
+    .join("");
 
   return `
     <header class="page-head">
       <h1>首页</h1>
     </header>
+
+    ${state.services.length ? `
+    <section class="block">
+      <div class="block-head">
+        <div class="block-title">
+          <h2>托管服务</h2>
+          <span>${runningSvcCount} / ${state.services.length} 运行中</span>
+        </div>
+        <button type="button" class="btn-link" id="home-go-services">管理全部 ›</button>
+      </div>
+      <div class="conn-row">${svcCards}</div>
+    </section>` : ""}
 
     <section class="block">
       <div class="block-head">
@@ -108,6 +142,10 @@ export function renderHomeView(state: AppState): string {
 
 export function bindHomeView(root: HTMLElement, state: AppState, rerender: () => void, openCreate: () => void): void {
   root.querySelector<HTMLButtonElement>("#home-new-conn")?.addEventListener("click", openCreate);
+  root.querySelector<HTMLButtonElement>("#home-go-services")?.addEventListener("click", () => navigate({ name: "services" }));
+  root.querySelectorAll<HTMLButtonElement>("[data-go-services]").forEach((btn) => {
+    btn.addEventListener("click", () => navigate({ name: "services" }));
+  });
   root.querySelector<HTMLButtonElement>("#home-go-sessions")?.addEventListener("click", () => navigate({ name: "sessions" }));
   root.querySelector<HTMLButtonElement>("#home-go-settings")?.addEventListener("click", () => navigate({ name: "settings" }));
   root.querySelectorAll<HTMLButtonElement>("[data-open-channel]").forEach((btn) => {

@@ -102,6 +102,98 @@ std::expected<std::string, std::string> Manager::list_raw_json(const std::filesy
     return res->stdout_text;
 }
 
+std::expected<std::string, std::string> Manager::ps_raw_json_array(std::string_view subos_name) const {
+    std::vector<std::string> args = {"subos", "ps", "--json"};
+    if (!subos_name.empty()) {
+        args.emplace_back(subos_name);
+    }
+    auto res = noema::process::run_capture(noema::process::RunSpec{
+        .executable = resolve_xlings_bin(xlings_bin_),
+        .args = std::move(args),
+    });
+    if (!res) {
+        return std::unexpected(res.error());
+    }
+    if (res->exit_code != 0) {
+        return std::unexpected("xlings subos ps failed: " + res->stderr_text);
+    }
+    std::string out = "[";
+    bool first = true;
+    std::size_t pos = 0;
+    while (pos < res->stdout_text.size()) {
+        auto end = res->stdout_text.find('\n', pos);
+        std::string_view line = end == std::string::npos
+                                    ? std::string_view{res->stdout_text}.substr(pos)
+                                    : std::string_view{res->stdout_text}.substr(pos, end - pos);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+            line.remove_suffix(1);
+        }
+        while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
+            line.remove_prefix(1);
+        }
+        if (!line.empty() && line.front() == '{') {
+            if (!first) out.push_back(',');
+            out.append(line);
+            first = false;
+        }
+        if (end == std::string::npos) break;
+        pos = end + 1;
+    }
+    out.push_back(']');
+    return out;
+}
+
+std::expected<std::string, std::string> Manager::config_raw_json(std::string_view subos_name) const {
+    auto res = noema::process::run_capture(noema::process::RunSpec{
+        .executable = resolve_xlings_bin(xlings_bin_),
+        .args = {"subos", "config", std::string{subos_name}, "--json"},
+    });
+    if (!res) {
+        return std::unexpected(res.error());
+    }
+    if (res->exit_code != 0) {
+        return std::unexpected("xlings subos config failed: " + res->stderr_text);
+    }
+    return res->stdout_text;
+}
+
+std::expected<bool, std::string> Manager::is_running(std::string_view subos_name) const {
+    auto arr = ps_raw_json_array(subos_name);
+    if (!arr) {
+        return std::unexpected(arr.error());
+    }
+    return arr->find('{') != std::string::npos;
+}
+
+std::expected<std::string, std::string> Manager::stop(std::string_view subos_name) const {
+    auto res = noema::process::run_capture(noema::process::RunSpec{
+        .executable = resolve_xlings_bin(xlings_bin_),
+        .args = {"subos", "stop", std::string{subos_name}},
+    });
+    if (!res) {
+        return std::unexpected(res.error());
+    }
+    if (res->exit_code != 0) {
+        return std::unexpected("xlings subos stop failed: " + res->stderr_text);
+    }
+    return res->stdout_text;
+}
+
+std::expected<std::string, std::string> Manager::logs_tail(std::string_view subos_name, std::size_t lines) const {
+    std::size_t clamped = std::clamp<std::size_t>(lines, 1, 500);
+    auto res = noema::process::run_capture(noema::process::RunSpec{
+        .executable = resolve_xlings_bin(xlings_bin_),
+        .args = {"subos", "log", std::string{subos_name}, "-n", std::to_string(clamped)},
+    });
+    if (!res) {
+        return std::unexpected(res.error());
+    }
+    if (res->exit_code != 0) {
+        return std::unexpected("xlings subos log failed: " + res->stderr_text);
+    }
+    return res->stdout_text;
+}
+
 noema::process::RunSpec Manager::build_exec_spec(
     std::string_view subos_name,
     std::string_view inner_command,

@@ -3,6 +3,7 @@ import { ApiError, eventsWsUrl, getApiToken, noemaApi, setApiToken, type NoemaEv
 import { agentCap, createInitialState, navigate, parseHash, type AppState } from "./store";
 import { errorMessage, escapeHtml } from "./ui";
 import { bindHomeView, renderHomeView } from "./views/home_view";
+import { bindServicesView, renderServicesView } from "./views/services_view";
 import { bindSessionsView, renderSessionsView } from "./views/sessions_view";
 import { bindChannelDetailView, renderChannelDetailView } from "./views/channel_detail_view";
 import { bindAgentsView, renderAgentsView } from "./views/agents_view";
@@ -56,10 +57,13 @@ function maybeLoadPersona(): void {
 
 async function refreshAll(): Promise<void> {
   try {
-    const [, capabilities, settings, status, channels, agents, sessions, logs] = await Promise.all([
+    const [, capabilities, settings, status, channels, agents, sessions, logs, services, subosList, subosPs] = await Promise.all([
       noemaApi.health(), noemaApi.capabilities(), noemaApi.settings(),
       noemaApi.status(), noemaApi.channels(), noemaApi.agents(),
       noemaApi.sessions(), noemaApi.logs(0, 200, "all"),
+      noemaApi.services(),
+      noemaApi.subosList().catch(() => ({ entries: [] })),
+      noemaApi.subosPs().catch(() => []),
     ]);
     state.capabilities = capabilities;
     state.settings = settings;
@@ -68,6 +72,9 @@ async function refreshAll(): Promise<void> {
     state.agents = agents;
     state.sessions = sessions;
     state.logs = logs;
+    state.services = services;
+    state.subosEntries = subosList.entries ?? [];
+    state.subosSessions = subosPs;
     state.connError = null;
     state.authRequired = false;
     maybeLoadPersona();
@@ -181,6 +188,7 @@ function render(): void {
 
   let viewHtml = "";
   if (state.route.name === "home") viewHtml = renderHomeView(state);
+  else if (state.route.name === "services") viewHtml = renderServicesView(state);
   else if (state.route.name === "sessions") viewHtml = renderSessionsView(state);
   else if (state.route.name === "channel") viewHtml = renderChannelDetailView(state, state.route.id);
   else if (state.route.name === "agents") viewHtml = renderAgentsView(state);
@@ -201,6 +209,7 @@ function render(): void {
         </div>
         <nav class="nav">
           <button type="button" class="nav-btn ${isActive("home") ? "active" : ""}" data-nav="home">首页</button>
+          <button type="button" class="nav-btn ${isActive("services") ? "active" : ""}" data-nav="services">服务与环境</button>
           <button type="button" class="nav-btn ${isActive("sessions") ? "active" : ""}" data-nav="sessions">会话设置</button>
           <button type="button" class="nav-btn ${isActive("agents") ? "active" : ""}" data-nav="agents">AI 助手</button>
           <button type="button" class="nav-btn ${isActive("logs") ? "active" : ""}" data-nav="logs">日志</button>
@@ -223,7 +232,7 @@ function render(): void {
   `;
 
   root.querySelectorAll<HTMLButtonElement>("[data-nav]").forEach((btn) => {
-    btn.addEventListener("click", () => navigate({ name: btn.dataset.nav as "home" | "sessions" | "agents" | "logs" | "settings" }));
+    btn.addEventListener("click", () => navigate({ name: btn.dataset.nav as "home" | "services" | "sessions" | "agents" | "logs" | "settings" }));
   });
   root.querySelector<HTMLButtonElement>("#global-refresh")?.addEventListener("click", () => void refreshAll());
   root.querySelector<HTMLButtonElement>("#create-conn-cancel")?.addEventListener("click", () => { state.showCreateModal = false; render(); });
@@ -263,6 +272,7 @@ function render(): void {
   const cb = { onMutated: async (msg: string) => { await refreshAll(); if (msg) setNotice("ok", msg); }, onError: (msg: string) => setNotice("err", msg), onRerender: () => render() };
 
   if (state.route.name === "home") bindHomeView(host, state, () => render(), () => { state.showCreateModal = true; render(); });
+  else if (state.route.name === "services") bindServicesView(host, state, cb);
   else if (state.route.name === "sessions") bindSessionsView(host, cb);
   else if (state.route.name === "channel") bindChannelDetailView(host, state, state.route.id, cb);
   else if (state.route.name === "agents") bindAgentsView(host, state, cb);

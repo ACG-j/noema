@@ -35,6 +35,52 @@ struct AgentConfig {
     bool enabled{true};
 };
 
+struct ManagedServiceConfig {
+    std::string id{};
+    std::string label{};
+    std::string role{"service"};
+    std::string kind{"command"};
+    std::string unit{};
+    std::string subos_name{};
+    std::string command{};
+    std::vector<std::string> start_args{};
+    std::vector<std::string> stop_args{};
+    std::vector<std::string> restart_args{};
+    std::vector<std::string> status_args{};
+    std::vector<std::string> logs_args{};
+    std::string status_file{};
+    std::string log_file{};
+    std::string admin_url{};
+    std::string note{};
+};
+
+struct ManagedServiceState {
+    std::string id{};
+    std::string label{};
+    std::string role{};
+    std::string kind{};
+    std::string unit{};
+    std::string subos_name{};
+    std::string admin_url{};
+    std::string note{};
+    bool running{false};
+    bool can_start{false};
+    bool can_stop{false};
+    bool can_restart{false};
+    bool peer_connected{false};
+    std::string peer_id{};
+    std::string peer_impl{};
+    std::string peer_version{};
+    std::string status_text{};
+    std::string error{};
+};
+
+struct ServiceLogsResponse {
+    std::string id{};
+    std::string source{};
+    std::string content{};
+};
+
 struct AppConfig {
     std::string listen_host{"127.0.0.1"};
     std::uint16_t listen_port{8787};
@@ -46,6 +92,7 @@ struct AppConfig {
     std::string default_agent_id{};
     std::vector<ChannelConfig> channels{};
     std::vector<AgentConfig> agents{};
+    std::vector<ManagedServiceConfig> services{};
 };
 
 struct IncomingMessage {
@@ -204,6 +251,10 @@ std::expected<std::string, std::string> to_json(const DispatchResponse& response
 std::expected<std::string, std::string> to_json(const LogEntry& entry);
 std::expected<std::string, std::string> to_json(const std::vector<LogEntry>& entries);
 
+std::expected<std::string, std::string> to_json(const std::vector<ManagedServiceConfig>& services);
+std::expected<std::string, std::string> to_json(const ManagedServiceState& state);
+std::expected<std::string, std::string> to_json(const std::vector<ManagedServiceState>& states);
+std::expected<std::string, std::string> to_json(const ServiceLogsResponse& logs);
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const SettingsSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);

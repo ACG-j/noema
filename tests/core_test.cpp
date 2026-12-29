@@ -208,3 +208,64 @@ UTest capabilities_and_persona_guard{
         expect(eq(patched.status, 200u));
         expect(patched.body.contains("http://127.0.0.1:8300"));
     }};
+
+UTest services_api_probe_and_actions{
+    "REST /api/v1/services probes status_file/log_file, executes actions, and rejects invalid subos names",
+    tag{"server"},
+    [] {
+        auto tmp = std::filesystem::temp_directory_path() / "noema_services_test";
+        std::filesystem::remove_all(tmp);
+        std::filesystem::create_directories(tmp);
+        auto status_path = tmp / "status.json";
+        auto log_path = tmp / "svc.log";
+        {
+            std::ofstream ofs(status_path);
+            ofs << R"({"running":true,"napcat":{"connected":true,"implementation":"MockPeer","self_id":"12345","version":"1.0"}})";
+        }
+        {
+            std::ofstream ofs(log_path);
+            ofs << "line1\nline2\nline3\n";
+        }
+
+        noema::model::AppConfig cfg{
+            .services = {
+                {
+                    .id = "mock_svc",
+                    .label = "Mock Service",
+                    .role = "agent",
+                    .kind = "command",
+                    .command = "/usr/bin/true",
+                    .start_args = {},
+                    .status_args = {},
+                    .status_file = status_path.string(),
+                    .log_file = log_path.string(),
+                    .admin_url = "http://127.0.0.1:9999",
+                },
+            },
+        };
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+
+        auto list = srv.handle_http_request({.method = "GET", .target = "/api/v1/services"});
+        expect(eq(list.status, 200u));
+        expect(list.body.contains("MockPeer"));
+        expect(list.body.contains("12345"));
+        expect(list.body.contains(R"("running": true)"));
+        expect(list.body.contains(R"("peer_connected": true)"));
+
+        auto logs = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/mock_svc/logs?lines=2"});
+        expect(eq(logs.status, 200u));
+        expect(logs.body.contains("line2"));
+        expect(logs.body.contains("line3"));
+        expect(!logs.body.contains("line1"));
+
+        auto unconf = srv.handle_http_request({.method = "POST", .target = "/api/v1/services/mock_svc/restart"});
+        expect(eq(unconf.status, 500u));
+        expect(unconf.body.contains("service_action_failed"));
+
+        auto bad_subos = srv.handle_http_request({.method = "GET", .target = "/api/v1/subos/-bad/config"});
+        expect(eq(bad_subos.status, 400u));
+        expect(bad_subos.body.contains("invalid_subos_name"));
+
+        std::filesystem::remove_all(tmp);
+    }};

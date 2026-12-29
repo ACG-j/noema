@@ -178,6 +178,12 @@ code { background: var(--elev); padding: 1px 5px; border-radius: 5px; font-size:
 .log-text { word-break: break-word; }
 .log-scroll { max-height: 520px; overflow-y: auto; }
 .log-scroll.compact { max-height: 300px; }
+.log-pre {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  padding: 12px 14px; margin: 0; max-height: 380px; overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem; line-height: 1.5; color: var(--text-dim); white-space: pre-wrap; word-break: break-word;
+}
 
 /* Tabs */
 .subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }

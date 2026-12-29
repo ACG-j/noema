@@ -180,6 +180,22 @@ std::expected<std::string, std::string> to_json(const std::vector<LogEntry>& ent
     return encode_pretty(entries);
 }
 
+std::expected<std::string, std::string> to_json(const std::vector<ManagedServiceConfig>& services) {
+    return encode_pretty(services);
+}
+
+std::expected<std::string, std::string> to_json(const ManagedServiceState& state) {
+    return encode_pretty(state);
+}
+
+std::expected<std::string, std::string> to_json(const std::vector<ManagedServiceState>& states) {
+    return encode_pretty(states);
+}
+
+std::expected<std::string, std::string> to_json(const ServiceLogsResponse& logs) {
+    return encode_pretty(logs);
+}
+
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot) {
     return encode_pretty(snapshot);
 }

@@ -108,6 +108,8 @@ private:
     HttpResponseData handle_sessions(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_logs(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_settings(const HttpRequestData& request, const RouteMatch& match);
+    HttpResponseData handle_services(const HttpRequestData& request, const RouteMatch& match);
+    HttpResponseData handle_subos(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_messages_dispatch(const HttpRequestData& request);
 
     mutable std::mutex mutex_{};

@@ -6,13 +6,17 @@ import type {
   ChannelDriverInfo,
   ChannelRuntimeState,
   LogEntry,
+  ManagedServiceState,
   SessionView,
   SettingsSnapshot,
   StatusSnapshot,
+  SubOsEntry,
+  SubOsSession,
 } from "./api";
 
 export type Route =
   | { name: "home" }
+  | { name: "services" }
   | { name: "sessions" }
   | { name: "channel"; id: string }
   | { name: "agents" }
@@ -35,6 +39,13 @@ export interface AppState {
   agents: AgentConfig[];
   sessions: SessionView[];
   logs: LogEntry[];
+  services: ManagedServiceState[];
+  subosEntries: SubOsEntry[];
+  subosSessions: SubOsSession[];
+  serviceBusyId: string | null;
+  serviceLogTitle: string;
+  serviceLogSource: string;
+  serviceLogContent: string;
   wsConnected: boolean;
   connError: string | null;
   authRequired: boolean;
@@ -65,6 +76,13 @@ export function createInitialState(): AppState {
     agents: [],
     sessions: [],
     logs: [],
+    services: [],
+    subosEntries: [],
+    subosSessions: [],
+    serviceBusyId: null,
+    serviceLogTitle: "",
+    serviceLogSource: "",
+    serviceLogContent: "",
     wsConnected: false,
     connError: null,
     authRequired: false,
@@ -89,6 +107,7 @@ export function createInitialState(): AppState {
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "").split("?")[0];
   const segs = raw.split("/").filter(Boolean).map(decodeURIComponent);
+  if (segs[0] === "services") return { name: "services" };
   if (segs[0] === "sessions") return { name: "sessions" };
   if (segs[0] === "channels" && segs[1]) return { name: "channel", id: segs[1] };
   if (segs[0] === "agents" && segs[1]) {
@@ -104,7 +123,8 @@ export function parseHash(hash: string): Route {
 
 export function navigate(route: Route): void {
   let hash = "#/";
-  if (route.name === "sessions") hash = "#/sessions";
+  if (route.name === "services") hash = "#/services";
+  else if (route.name === "sessions") hash = "#/sessions";
   else if (route.name === "channel") hash = `#/channels/${encodeURIComponent(route.id)}`;
   else if (route.name === "agents") hash = "#/agents";
   else if (route.name === "agent") {
