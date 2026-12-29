@@ -122,7 +122,8 @@ bool is_miyu_im_installed(const std::string& miyu_cmd, std::string_view subos_na
         .args = {"pkg", "list"},
     };
     if (!subos_name.empty()) {
-        spec = noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(subos_name, miyu_cmd, {"pkg", "list"}));
+        spec = noema::subos::resolve_run_spec(
+            noema::subos::wrap_exec_spec(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg list"}));
     }
     auto res = noema::process::run_capture(spec);
     if (!res || res->exit_code != 0) return false;

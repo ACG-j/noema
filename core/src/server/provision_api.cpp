@@ -187,8 +187,14 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
         if (miyu_cmd.empty()) {
             return pa_error(400, "miyu_not_installed", "未检测到 miyu 命令，请先通过官方脚本或开箱向导部署");
         }
-        auto res = noema::process::run_capture(
-            maybe_subos(subos_name, miyu_cmd, {"pkg", "install", "im"}));
+        noema::process::RunSpec spec{};
+        if (subos_name.empty()) {
+            spec = {.executable = miyu_cmd, .args = {"pkg", "install", "--yes", "im"}};
+        } else {
+            spec = noema::subos::resolve_run_spec(
+                noema::subos::wrap_exec_spec(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install --yes im"}));
+        }
+        auto res = noema::process::run_capture(spec);
         if (!res) {
             return pa_error(500, "install_im_failed", res.error());
         }
@@ -305,12 +311,27 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     if (!detail::subos_exists(subos_name)) {
                         state->push_step("miyu_subos", "running", "正在创建 SubOS: noema-miyu...");
                         auto cr = noema::process::run_capture(
-                            {.executable = xlings, .args = {"subos", "create", subos_name, "--sandbox", "private", "--net", "nat", "--allow", "host-loopback", "--fetch", "ask"}});
+                            {.executable = xlings, .args = {"subos", "new", subos_name, "--sandbox", "private"}});
                         if (!cr || cr->exit_code != 0) {
                             std::string err = !cr ? cr.error() : detail::trim_pv(cr->stderr_text.empty() ? cr->stdout_text : cr->stderr_text);
                             return fail("miyu_subos", "创建 noema-miyu 失败: " + err);
                         }
-                        state->push_step("miyu_subos", "ok", "已创建 noema-miyu SubOS");
+                        std::vector<std::string> cfg_args = {
+                            "subos", "config", subos_name,
+                            "--net", "nat",
+                            "--allow", "host-loopback",
+                            "--fetch", "ask",
+                        };
+                        std::error_code ca_ec;
+                        if (std::filesystem::is_directory("/etc/ca-certificates", ca_ec)) {
+                            cfg_args.insert(cfg_args.end(), {"--mount", "/etc/ca-certificates:/etc/ca-certificates:ro"});
+                        }
+                        auto cf = noema::process::run_capture({.executable = xlings, .args = std::move(cfg_args)});
+                        if (!cf || cf->exit_code != 0) {
+                            std::string err = !cf ? cf.error() : detail::trim_pv(cf->stderr_text.empty() ? cf->stdout_text : cf->stderr_text);
+                            return fail("miyu_subos", "配置 noema-miyu 策略失败: " + err);
+                        }
+                        state->push_step("miyu_subos", "ok", "已创建并配置 noema-miyu SubOS");
                     }
                     auto chk = noema::process::run_capture(
                         maybe_subos(subos_name, "sh", {"-c", "test -x \"$HOME/.local/bin/miyu\""}));
@@ -353,7 +374,7 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     if (!detail::is_miyu_im_installed(run_miyu)) {
                         state->push_step("miyu_im_pkg", "running", "正在执行 miyu pkg install im...");
                         auto pi = noema::process::run_capture(
-                            {.executable = run_miyu, .args = {"pkg", "install", "im"}});
+                            {.executable = run_miyu, .args = {"pkg", "install", "--yes", "im"}});
                         if (!pi || pi->exit_code != 0) {
                             std::string err = !pi ? pi.error() : detail::trim_pv(pi->stderr_text.empty() ? pi->stdout_text : pi->stderr_text);
                             return fail("miyu_im_pkg", "安装 im 插件失败: " + err);
@@ -396,12 +417,17 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     }
                 } else {
                     auto im_inst = noema::process::run_capture(
-                        maybe_subos(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install im"}));
+                        maybe_subos(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install --yes im"}));
                     if (!im_inst || im_inst->exit_code != 0) {
-                        state->push_step("miyu_im_pkg", "warn", "SubOS 内安装 im 插件未完成，请在环境日志查看");
-                    } else {
-                        state->push_step("miyu_im_pkg", "ok", "已在 SubOS 内安装 im 插件");
+                        std::string err = !im_inst ? im_inst.error() : detail::trim_pv(im_inst->stderr_text.empty() ? im_inst->stdout_text : im_inst->stderr_text);
+                        return fail("miyu_im_pkg", "SubOS 内安装 im 插件失败: " + err);
                     }
+                    state->push_step("miyu_im_pkg", "ok", "已在 SubOS 内安装 im 插件");
+                    std::string port_json = "[" + std::to_string(apply_req.deepsuki_port) + "]";
+                    (void)noema::process::run_capture(maybe_subos(
+                        subos_name, "sh",
+                        {"-c", "\"$HOME/.local/bin/miyu\" config set im.qq.hosts '[\"127.0.0.1\"]' && \"$HOME/.local/bin/miyu\" config set im.qq.ports '" + port_json + "'"}));
+                    state->push_step("miyu_config", "ok", "已在 SubOS 内配置 im.qq（127.0.0.1:" + std::to_string(apply_req.deepsuki_port) + "）");
                 }
 
                 upsert_service(cfg_copy, noema::model::ManagedServiceConfig{
@@ -411,7 +437,7 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     .kind = "command",
                     .deploy_mode = apply_req.miyu_mode,
                     .subos_name = subos_name,
-                    .command = subos_name.empty() ? miyu_cmd : "miyu",
+                    .command = subos_name.empty() ? miyu_cmd : "$HOME/.local/bin/miyu",
                     .start_args = {"im", "start"},
                     .stop_args = {"im", "stop"},
                     .restart_args = {"im", "restart"},

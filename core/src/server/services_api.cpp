@@ -161,6 +161,28 @@ void apply_status_file(const noema::model::ManagedServiceConfig& cfg, noema::mod
     }
 }
 
+noema::process::RunSpec build_service_run_spec(
+    const noema::model::ManagedServiceConfig& cfg,
+    const std::vector<std::string>& args) {
+    if (cfg.subos_name.empty()) {
+        return {.executable = cfg.command, .args = args};
+    }
+    if (cfg.command.starts_with("$HOME/")) {
+        std::string cmd = "\"$HOME/" + cfg.command.substr(6) + "\"";
+        for (const auto& a : args) {
+            cmd.push_back(' ');
+            cmd.push_back('\'');
+            for (char c : a) {
+                if (c == '\'') cmd.append("'\\''");
+                else cmd.push_back(c);
+            }
+            cmd.push_back('\'');
+        }
+        return noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(cfg.subos_name, "sh", {"-c", std::move(cmd)}));
+    }
+    return noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(cfg.subos_name, cfg.command, args));
+}
+
 noema::model::ManagedServiceState probe_service(const noema::model::ManagedServiceConfig& cfg) {
     noema::model::ManagedServiceState st{
         .id = cfg.id,
@@ -222,11 +244,7 @@ noema::model::ManagedServiceState probe_service(const noema::model::ManagedServi
     st.can_stop = !cfg.command.empty() && !cfg.stop_args.empty();
     st.can_restart = !cfg.command.empty() && !cfg.restart_args.empty();
     if (!cfg.command.empty() && !cfg.status_args.empty()) {
-        noema::process::RunSpec spec{.executable = cfg.command, .args = cfg.status_args};
-        if (!cfg.subos_name.empty()) {
-            spec = noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(cfg.subos_name, cfg.command, cfg.status_args));
-        }
-        auto res = noema::process::run_capture(spec);
+        auto res = noema::process::run_capture(build_service_run_spec(cfg, cfg.status_args));
         if (!res) {
             st.error = res.error();
             return st;
@@ -282,11 +300,7 @@ std::expected<void, std::string> run_service_action(
     if (!args || args->empty()) {
         return std::unexpected("action '" + std::string{action} + "' is not configured for service '" + cfg.id + "'");
     }
-    noema::process::RunSpec spec{.executable = cfg.command, .args = *args};
-    if (!cfg.subos_name.empty()) {
-        spec = noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(cfg.subos_name, cfg.command, *args));
-    }
-    auto res = noema::process::run_capture(spec);
+    auto res = noema::process::run_capture(build_service_run_spec(cfg, *args));
     if (!res) return std::unexpected(res.error());
     if (res->exit_code != 0) {
         return std::unexpected(trim_copy(res->stderr_text.empty() ? res->stdout_text : res->stderr_text));
