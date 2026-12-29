@@ -26,7 +26,7 @@ struct DecodedRpcLine {
 
 struct ClientInfo {
     std::string name{"noema"};
-    std::string version{"0.1.0"};
+    std::string version{"0.0.1-rc1"};
 };
 
 struct InitializeParams {

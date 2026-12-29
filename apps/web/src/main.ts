@@ -280,7 +280,7 @@ function render(): void {
           <button type="button" class="nav-btn ${isActive("settings") ? "active" : ""}" data-nav="settings">${ICONS.settings}<span>设置</span></button>
         </nav>
         <div class="side-foot">
-          <span class="side-ver">v${escapeHtml(state.status?.version ?? "0.1.0")}</span>
+          <span class="side-ver">v${escapeHtml(state.status?.version ?? "0.0.1-rc1")}</span>
           <button type="button" class="btn-link" id="global-refresh">${ICONS.refresh}<span>刷新</span></button>
         </div>
       </aside>

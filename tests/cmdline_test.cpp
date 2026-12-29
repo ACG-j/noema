@@ -9,7 +9,7 @@ UTest mcpplibs_cmdline_parsing{"mcpplibs.cmdline parses noema CLI subcommands an
     using namespace mcpplibs::cmdline;
 
     App app("noema");
-    (void)app.version("0.1.0")
+    (void)app.version("0.0.1-rc1")
         .description("Channel-agnostic multi-IM and multi-AI Agent bridge")
         .help_options({.layout = HelpLayout::compact})
         .option(Option("config").short_name('c').value_hint(ValueHint::file).global().help("Path to config JSON file"));

@@ -170,7 +170,7 @@ private:
             ws.set_option(websocket::stream_base::timeout::suggested(beast::role_type::client));
             ws.set_option(websocket::stream_base::decorator(
                 [token = config_.access_token, headers = extra_headers_](websocket::request_type& req) {
-                    req.set(http::field::user_agent, "noema/0.1.0");
+                    req.set(http::field::user_agent, "noema/0.0.1-rc1");
                     if (!token.empty()) {
                         req.set(http::field::authorization, "Bearer " + token);
                     }

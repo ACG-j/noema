@@ -212,14 +212,14 @@ mcpp run --target x86_64-openkal -- --help
 mcpp run --target x86_64-openkal -- version
 mcpp run --target x86_64-openkal -- status -c config/noema.example.json
 
-# 3. 合并双架构打包为通用 .okb Bundle（产物位于 target/dist/noema-0.1.0.okb）
+# 3. 合并双架构打包为通用 .okb Bundle（产物位于 target/dist/noema-0.0.1-rc1.okb）
 #    默认使用 release profile；本地快速验证可追加 --dev 复用开发缓存
 mcpp pack noema --target x86_64-openkal --target aarch64-openkal --pkg-format okb
 
 # 4. 校验合并后的 .okb 完整性并直接运行
-okld bundle check target/dist/noema-0.1.0.okb
-okrun target/dist/noema-0.1.0.okb version
-okrun target/dist/noema-0.1.0.okb status -c config/noema.example.json
+okld bundle check target/dist/noema-0.0.1-rc1.okb
+okrun target/dist/noema-0.0.1-rc1.okb version
+okrun target/dist/noema-0.0.1-rc1.okb status -c config/noema.example.json
 ```
 
 > 注：未来接入的原生桌面端 `apps/gui`（HuxerUI）与 OpenKAL 镜像解耦，将面向各宿主原生平台单独编译。
