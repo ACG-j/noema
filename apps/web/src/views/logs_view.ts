@@ -3,17 +3,19 @@ import type { AppState } from "../store";
 import { errorMessage, escapeHtml, renderLogLines } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
-export function renderLogsView(state: AppState): string {
+function filteredLogs(state: AppState) {
   const q = state.logQuery.trim().toLowerCase();
-  const filtered = state.logs
+  return state.logs
     .filter((l) => state.logLevel === "all" || l.level === state.logLevel)
     .filter((l) => !q || l.message.toLowerCase().includes(q) || l.source.toLowerCase().includes(q))
     .slice(-250)
     .reverse();
+}
 
+export function renderLogsView(state: AppState): string {
   return `
     <header class="page-head">
-      <div>
+      <div class="page-head-main">
         <h1>日志</h1>
         <p class="muted">${state.wsConnected ? "实时推送中" : "轮询刷新中"}</p>
       </div>
@@ -36,7 +38,7 @@ export function renderLogsView(state: AppState): string {
         </div>
         <input id="log-search" type="search" value="${escapeHtml(state.logQuery)}" placeholder="筛选关键词..." />
       </div>
-      <div class="log-feed log-scroll">${renderLogLines(filtered, state.logMode)}</div>
+      <div id="log-feed-list" class="log-feed log-scroll">${renderLogLines(filteredLogs(state), state.logMode)}</div>
     </section>
   `;
 }
@@ -54,9 +56,11 @@ export function bindLogsView(root: HTMLElement, state: AppState, cb: ViewCb): vo
       cb.onRerender();
     });
   });
+  // Update list in place so the search input keeps focus
   root.querySelector<HTMLInputElement>("#log-search")?.addEventListener("input", (ev) => {
     state.logQuery = (ev.currentTarget as HTMLInputElement).value;
-    cb.onRerender();
+    const list = root.querySelector("#log-feed-list");
+    if (list) list.innerHTML = renderLogLines(filteredLogs(state), state.logMode);
   });
   root.querySelector<HTMLButtonElement>("#log-pause-btn")?.addEventListener("click", () => {
     state.logPaused = !state.logPaused;

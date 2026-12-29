@@ -1,6 +1,6 @@
 import { noemaApi, type ManagedServiceState } from "../api";
 import { navigate, type AppState } from "../store";
-import { errorMessage, escapeHtml, externalLinkBtn } from "../ui";
+import { errorMessage, escapeHtml, externalLinkBtn, ICONS } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
 function roleLabel(role: string): string {
@@ -14,11 +14,11 @@ function roleLabel(role: string): string {
 function renderServiceCard(svc: ManagedServiceState, busyId: string | null): string {
   const busy = busyId === svc.id;
   const dotCls = svc.error ? "err" : svc.running ? "ok" : "off";
-  const statusLabel = svc.error ? "状态异常" : svc.running ? "运行中" : "已停止";
+  const statusLabel = svc.error ? "异常" : svc.running ? "运行中" : "已停止";
   const peerLine = svc.peer_connected
-    ? `已连接：${svc.peer_impl || "客户端"}${svc.peer_version ? ` ${svc.peer_version}` : ""}${svc.peer_id ? ` · ${svc.peer_id}` : ""}`
+    ? `${svc.peer_impl || "客户端"}${svc.peer_version ? ` ${svc.peer_version}` : ""}${svc.peer_id ? ` · ${svc.peer_id}` : ""}`
     : svc.subos_name
-      ? `SubOS：${svc.subos_name}`
+      ? `SubOS · ${svc.subos_name}`
       : svc.unit || svc.note || "";
 
   return `
@@ -26,12 +26,12 @@ function renderServiceCard(svc: ManagedServiceState, busyId: string | null): str
       <div class="agent-top">
         <div class="agent-title">
           <i class="dot ${dotCls}"></i>
-          <span>${escapeHtml(svc.label)}</span>
+          <span class="ellipsis">${escapeHtml(svc.label)}</span>
           <span class="tag">${roleLabel(svc.role)}</span>
         </div>
         ${svc.admin_url ? externalLinkBtn(svc.admin_url, "面板") : ""}
       </div>
-      <div class="dim">${statusLabel}${peerLine ? ` · ${escapeHtml(peerLine)}` : ""}</div>
+      <div class="muted ellipsis">${statusLabel}${peerLine ? ` · ${escapeHtml(peerLine)}` : ""}</div>
       ${svc.error ? `<div class="muted" style="color:var(--err)">${escapeHtml(svc.error)}</div>` : ""}
       <div class="actions">
         ${svc.has_backend ? `<button type="button" class="btn btn-sm" data-svc-open="${escapeHtml(svc.id)}">登录与管理</button>` : ""}
@@ -55,15 +55,15 @@ export function renderServicesView(state: AppState): string {
           <div class="agent-top">
             <div class="agent-title">
               <i class="dot ${sess ? "ok" : "off"}"></i>
-              <span>${escapeHtml(entry.name)}</span>
+              <span class="ellipsis">${escapeHtml(entry.name)}</span>
               ${linked ? `<span class="tag primary">${escapeHtml(linked.label)}</span>` : ""}
             </div>
-            <span class="tag">${sess ? escapeHtml(sess.backend) : "离线"}</span>
+            <span class="tag ${sess ? "ok" : ""}">${sess ? escapeHtml(sess.backend) : "离线"}</span>
           </div>
-          <div class="dim">${sess ? `运行中 · PID ${sess.sandbox_pid}` : `未运行 · ${entry.packages} 个包 / ${entry.commands} 个命令`}</div>
+          <div class="muted tnum">${sess ? `运行中 · PID ${sess.sandbox_pid}` : `未运行 · ${entry.packages} 个包 / ${entry.commands} 个命令`}</div>
           <div class="actions">
-            ${sess ? `<button type="button" class="btn btn-danger btn-sm" data-subos-stop="${escapeHtml(entry.name)}" ${busy ? "disabled" : ""}>${busy ? "停止中..." : "停止会话"}</button>` : ""}
             <button type="button" class="btn btn-ghost btn-sm" data-subos-logs="${escapeHtml(entry.name)}">审计日志</button>
+            ${sess ? `<button type="button" class="btn ${linked ? "btn-ghost" : "btn-danger"} btn-sm" data-subos-stop="${escapeHtml(entry.name)}" ${busy ? "disabled" : ""}>${busy ? "停止中..." : "停止会话"}</button>` : ""}
           </div>
         </div>`;
     })
@@ -71,11 +71,13 @@ export function renderServicesView(state: AppState): string {
 
   return `
     <header class="page-head">
-      <div>
+      <div class="page-head-main">
         <h1>服务与环境</h1>
-        <p class="muted">统一启停、查看状态与日志：覆盖协议端、外部接入服务及本机 SubOS。</p>
+        <p class="muted">统一启停、查看状态与日志：覆盖协议端、原生助手与本机 SubOS。</p>
       </div>
-      <button type="button" class="btn btn-ghost btn-sm" id="services-refresh">刷新状态</button>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="services-refresh">${ICONS.refresh}<span>刷新</span></button>
+      </div>
     </header>
 
     <section class="block">
@@ -94,7 +96,7 @@ export function renderServicesView(state: AppState): string {
       <div class="block-head">
         <div class="block-title">
           <h2>SubOS 隔离环境</h2>
-          <span>${state.subosSessions.length} 个会话运行中</span>
+          <span>${state.subosSessions.length} 个运行中</span>
         </div>
       </div>
       ${state.subosEntries.length
@@ -103,11 +105,11 @@ export function renderServicesView(state: AppState): string {
     </section>
 
     ${state.serviceLogTitle ? `
-      <section class="block card">
+      <section class="block card" id="svc-log-panel">
         <div class="block-head">
           <div class="block-title">
             <h2>${escapeHtml(state.serviceLogTitle)}</h2>
-            <span class="mono">${escapeHtml(state.serviceLogSource)}</span>
+            <span class="mono ellipsis">${escapeHtml(state.serviceLogSource)}</span>
           </div>
           <button type="button" class="btn-link" id="svc-log-close">关闭</button>
         </div>
@@ -117,6 +119,12 @@ export function renderServicesView(state: AppState): string {
 }
 
 export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb): void {
+  const scrollToLog = () => {
+    window.requestAnimationFrame(() => {
+      root.querySelector("#svc-log-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
+
   root.querySelector<HTMLButtonElement>("#services-refresh")?.addEventListener("click", () => {
     void cb.onMutated("状态已刷新");
   });
@@ -157,6 +165,7 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb)
           state.serviceLogSource = res.source;
           state.serviceLogContent = res.content;
           cb.onRerender();
+          scrollToLog();
         })
         .catch((err) => cb.onError(errorMessage(err)));
     });
@@ -191,6 +200,7 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb)
           state.serviceLogSource = res.source;
           state.serviceLogContent = res.content;
           cb.onRerender();
+          scrollToLog();
         })
         .catch((err) => cb.onError(errorMessage(err)));
     });

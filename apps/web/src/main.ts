@@ -1,7 +1,7 @@
 import "./style.css";
 import { ApiError, eventsWsUrl, getApiToken, noemaApi, setApiToken, type NoemaEvent } from "./api";
 import { agentCap, createInitialState, navigate, parseHash, type AppState } from "./store";
-import { errorMessage, escapeHtml } from "./ui";
+import { errorMessage, escapeHtml, ICONS } from "./ui";
 import { bindHomeView, renderHomeView } from "./views/home_view";
 import { bindSetupView, renderSetupView } from "./views/setup_view";
 import { bindServicesView, renderServicesView } from "./views/services_view";
@@ -263,22 +263,27 @@ function render(): void {
     <div class="shell">
       <aside class="sidebar">
         <div class="brand">
-          <div class="brand-title">Noema</div>
-          <div class="brand-sub"><i class="dot ${subDot}"></i>${escapeHtml(subText)}</div>
+          <div class="brand-mark">N</div>
+          <div class="brand-text">
+            <div class="brand-title">Noema</div>
+            <div class="brand-sub"><i class="dot ${subDot}"></i>${escapeHtml(subText)}</div>
+          </div>
         </div>
         <nav class="nav">
-          <button type="button" class="nav-btn ${isActive("home") ? "active" : ""}" data-nav="home">首页</button>
-          <button type="button" class="nav-btn ${isActive("setup") ? "active" : ""}" data-nav="setup">开箱配置</button>
-          <button type="button" class="nav-btn ${isActive("services") ? "active" : ""}" data-nav="services">服务与环境</button>
-          <button type="button" class="nav-btn ${isActive("sessions") ? "active" : ""}" data-nav="sessions">会话设置</button>
-          <button type="button" class="nav-btn ${isActive("agents") ? "active" : ""}" data-nav="agents">AI 助手</button>
-          <button type="button" class="nav-btn ${isActive("logs") ? "active" : ""}" data-nav="logs">日志</button>
+          <div class="nav-group">工作台</div>
+          <button type="button" class="nav-btn ${isActive("home") ? "active" : ""}" data-nav="home">${ICONS.home}<span>首页</span></button>
+          <button type="button" class="nav-btn ${isActive("setup") ? "active" : ""}" data-nav="setup">${ICONS.setup}<span>开箱配置</span></button>
+          <button type="button" class="nav-btn ${isActive("services") ? "active" : ""}" data-nav="services">${ICONS.services}<span>服务与环境</span></button>
+          <button type="button" class="nav-btn ${isActive("sessions") ? "active" : ""}" data-nav="sessions">${ICONS.sessions}<span>会话设置</span></button>
+          <button type="button" class="nav-btn ${isActive("agents") ? "active" : ""}" data-nav="agents">${ICONS.agents}<span>AI 助手</span></button>
+          <button type="button" class="nav-btn ${isActive("logs") ? "active" : ""}" data-nav="logs">${ICONS.logs}<span>日志</span></button>
           <div class="nav-sep"></div>
-          <button type="button" class="nav-btn ${isActive("settings") ? "active" : ""}" data-nav="settings">设置</button>
+          <div class="nav-group">系统</div>
+          <button type="button" class="nav-btn ${isActive("settings") ? "active" : ""}" data-nav="settings">${ICONS.settings}<span>设置</span></button>
         </nav>
         <div class="side-foot">
           <span class="side-ver">v${escapeHtml(state.status?.version ?? "0.1.0")}</span>
-          <button type="button" class="btn-link" id="global-refresh">刷新</button>
+          <button type="button" class="btn-link" id="global-refresh">${ICONS.refresh}<span>刷新</span></button>
         </div>
       </aside>
       <main class="main">

@@ -48,7 +48,7 @@ export function renderSessionsView(state: AppState): string {
 
   return `
     <header class="page-head">
-      <div>
+      <div class="page-head-main">
         <h1>会话设置</h1>
         <p class="muted">管理各个连接的群聊/私聊触发规则，或清空已有对话上下文。</p>
       </div>

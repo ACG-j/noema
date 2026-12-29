@@ -12,14 +12,20 @@ export function renderSettingsView(state: AppState): string {
     ),
   ].join("");
 
+  const seenUrls = new Set<string>();
   const externalLinks = [
-    ...state.channels.filter((c) => c.admin_url).map((c) => ({ label: `${c.id} 原厂面板`, url: c.admin_url })),
-    ...state.agents.filter((a) => a.admin_url).map((a) => ({ label: `${a.id} 原厂面板`, url: a.admin_url })),
-  ];
+    ...state.services.filter((s) => s.admin_url).map((s) => ({ label: `${s.label}`, url: s.admin_url })),
+    ...state.channels.filter((c) => c.admin_url).map((c) => ({ label: `${c.id}`, url: c.admin_url })),
+    ...state.agents.filter((a) => a.admin_url).map((a) => ({ label: `${a.id}`, url: a.admin_url })),
+  ].filter((item) => {
+    if (seenUrls.has(item.url)) return false;
+    seenUrls.add(item.url);
+    return true;
+  });
 
   return `
     <header class="page-head">
-      <div>
+      <div class="page-head-main">
         <h1>设置</h1>
         <p class="muted">切换默认 AI 助手、控制面访问密码与跨域来源。</p>
       </div>
@@ -29,7 +35,7 @@ export function renderSettingsView(state: AppState): string {
       <h2>全局偏好</h2>
       <div class="fields-2">
         <label class="span-2">
-          <span>默认使用的 AI 助手</span>
+          <span>默认桥接 AI 助手</span>
           <select name="default_agent_id">${opts}</select>
         </label>
         <label class="span-2">
@@ -50,13 +56,14 @@ export function renderSettingsView(state: AppState): string {
         </div>
       </details>
       <div class="form-foot">
-        <button type="submit" class="btn">保存设置</button>
+        <span class="muted">保存后立即生效并写入配置文件</span>
+        <button type="submit" class="btn btn-sm">保存设置</button>
       </div>
     </form>
 
     ${externalLinks.length ? `
-      <section class="card block">
-        <div class="block-head"><h2>外部管理面板</h2></div>
+      <section class="card block form-stack">
+        <h2>外部管理面板</h2>
         <div class="actions">
           ${externalLinks.map((x) => externalLinkBtn(x.url, x.label)).join("")}
         </div>

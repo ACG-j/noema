@@ -10,8 +10,8 @@ export function renderAgentsView(state: AppState): string {
   const createForm = state.showCreateAgent
     ? `
       <form id="ag-create-form" class="card form-stack block">
-        <div class="block-head">
-          <h2>添加 AI 助手</h2>
+        <div class="block-head" style="margin-bottom:0">
+          <h2>添加托管对话后端</h2>
           <button type="button" class="btn-link" id="ag-create-cancel">取消</button>
         </div>
         <div class="fields-2">
@@ -59,7 +59,7 @@ export function renderAgentsView(state: AppState): string {
             <button type="button" class="btn btn-ghost btn-sm" data-open-agent="${escapeHtml(a.id)}">管理</button>
             <button type="button" class="btn btn-ghost btn-sm" data-open-chat="${escapeHtml(a.id)}">试聊</button>
             ${cap?.supports_persona_file ? `<button type="button" class="btn btn-ghost btn-sm" data-open-persona="${escapeHtml(a.id)}">人设</button>` : ""}
-            ${externalLinkBtn(a.admin_url, "原厂面板")}
+            ${externalLinkBtn(a.admin_url, "面板")}
           </div>
         </article>`;
     })
@@ -74,7 +74,7 @@ export function renderAgentsView(state: AppState): string {
       const imMissing = svc.id === "miyu_im" && miyuProbe && !miyuProbe.im_installed;
       const modeText = svc.deploy_mode === "subos" ? `SubOS · ${svc.subos_name}` : "本机";
       const peerLine = svc.peer_connected
-        ? `已接平台：${svc.peer_impl || "客户端"} ${svc.peer_version || ""}${svc.peer_id ? ` · ${svc.peer_id}` : ""}`
+        ? `已接：${svc.peer_impl || "客户端"} ${svc.peer_version || ""}${svc.peer_id ? ` · ${svc.peer_id}` : ""}`
         : svc.running
           ? "运行中，等待协议端接入"
           : "未运行";
@@ -87,16 +87,16 @@ export function renderAgentsView(state: AppState): string {
               <span class="tag primary">原生</span>
               <span class="tag">${escapeHtml(modeText)}</span>
             </div>
-            <span class="tag">${imMissing ? "待装 IM 插件" : "自带人设与 IM"}</span>
+            <span class="tag">${imMissing ? "待装 IM" : "自带 IM 与人设"}</span>
           </div>
-          <p class="muted">${escapeHtml(peerLine)}；人设、记忆与群聊策略均由原厂管理，无需在 Noema 编辑 SOUL.md。</p>
+          <p class="muted">${escapeHtml(peerLine)}。人设、记忆与群聊策略归原厂管理。</p>
           <div class="actions">
             ${imMissing ? `<button type="button" class="btn btn-sm" id="miyu-install-im-btn">安装 IM 插件</button>` : ""}
             ${!svc.running && svc.can_start ? `<button type="button" class="btn btn-sm" data-native-act="start" data-native-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>启动</button>` : ""}
             ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-native-act="restart" data-native-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>重启</button>` : ""}
             ${svc.running && svc.can_stop ? `<button type="button" class="btn btn-danger btn-sm" data-native-act="stop" data-native-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>停止</button>` : ""}
             <button type="button" class="btn btn-ghost btn-sm" id="native-open-setup">重新配对</button>
-            ${externalLinkBtn(svc.admin_url, "原厂面板")}
+            ${externalLinkBtn(svc.admin_url, "面板")}
           </div>
         </article>`;
     })
@@ -104,9 +104,9 @@ export function renderAgentsView(state: AppState): string {
 
   return `
     <header class="page-head">
-      <div>
+      <div class="page-head-main">
         <h1>AI 助手</h1>
-        <p class="muted">原生助手（如 Miyu）自带完整 IM 与人设系统；下方托管后端（如 DSH、Agy）由 Noema 桥接通道。</p>
+        <p class="muted">原生助手自带完整 IM 与人设；下方托管后端由 Noema 桥接。</p>
       </div>
       <div class="actions">
         <button type="button" class="btn btn-ghost btn-sm" id="ag-open-setup">开箱配置</button>
