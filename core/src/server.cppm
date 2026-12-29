@@ -66,6 +66,8 @@ std::expected<HttpResponseData, std::string> load_static_asset(
 class ControlServer {
 public:
     class EventHub;
+    class BackendSessionCache;
+    class SetupState;
 
     ControlServer(noema::model::AppConfig config, noema::router::Router& router);
     ~ControlServer();
@@ -109,6 +111,11 @@ private:
     HttpResponseData handle_logs(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_settings(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_services(const HttpRequestData& request, const RouteMatch& match);
+    HttpResponseData handle_service_backend(
+        const noema::model::ManagedServiceConfig& svc,
+        const HttpRequestData& request,
+        const RouteMatch& match);
+    HttpResponseData handle_setup(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_subos(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_messages_dispatch(const HttpRequestData& request);
 
@@ -124,6 +131,8 @@ private:
     std::atomic<std::uint64_t> stat_errors_{0};
     std::atomic<std::uint64_t> stat_skipped_{0};
     std::shared_ptr<EventHub> events_{};
+    std::shared_ptr<BackendSessionCache> backend_sessions_{};
+    std::shared_ptr<SetupState> setup_{};
     std::shared_ptr<Listener> listener_{};
 };
 

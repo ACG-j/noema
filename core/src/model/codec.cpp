@@ -196,6 +196,18 @@ std::expected<std::string, std::string> to_json(const ServiceLogsResponse& logs)
     return encode_pretty(logs);
 }
 
+std::expected<std::string, std::string> to_json(const SetupProbe& probe) {
+    return encode_pretty(probe);
+}
+
+std::expected<SetupApplyRequest, std::string> parse_setup_apply_json(std::string_view json_text) {
+    return decode_json<SetupApplyRequest>(json_text);
+}
+
+std::expected<std::string, std::string> to_json(const SetupJobStatus& status) {
+    return encode_pretty(status);
+}
+
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot) {
     return encode_pretty(snapshot);
 }

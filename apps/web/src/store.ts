@@ -1,6 +1,9 @@
 import type {
   AgentCapabilities,
   AgentConfig,
+  BackendContacts,
+  BackendQsignStatus,
+  BackendStatus,
   CapabilitiesSnapshot,
   ChannelConfig,
   ChannelDriverInfo,
@@ -9,6 +12,8 @@ import type {
   ManagedServiceState,
   SessionView,
   SettingsSnapshot,
+  SetupJobStatus,
+  SetupProbe,
   StatusSnapshot,
   SubOsEntry,
   SubOsSession,
@@ -16,7 +21,9 @@ import type {
 
 export type Route =
   | { name: "home" }
+  | { name: "setup" }
   | { name: "services" }
+  | { name: "service"; id: string }
   | { name: "sessions" }
   | { name: "channel"; id: string }
   | { name: "agents" }
@@ -46,6 +53,22 @@ export interface AppState {
   serviceLogTitle: string;
   serviceLogSource: string;
   serviceLogContent: string;
+  setupProbe: SetupProbe | null;
+  setupJob: SetupJobStatus | null;
+  setupAgentChoice: string;
+  setupMiyuMode: "host" | "subos";
+  setupDeployMissing: boolean;
+  setupStartServices: boolean;
+  setupBusy: boolean;
+  backendForService: string | null;
+  backendLoading: boolean;
+  backendError: string;
+  backendStatus: BackendStatus | null;
+  backendContacts: BackendContacts | null;
+  backendQsign: BackendQsignStatus | null;
+  backendLogsText: string;
+  backendQrUrl: string;
+  backendContactQuery: string;
   wsConnected: boolean;
   connError: string | null;
   authRequired: boolean;
@@ -83,6 +106,22 @@ export function createInitialState(): AppState {
     serviceLogTitle: "",
     serviceLogSource: "",
     serviceLogContent: "",
+    setupProbe: null,
+    setupJob: null,
+    setupAgentChoice: "miyu",
+    setupMiyuMode: "host",
+    setupDeployMissing: true,
+    setupStartServices: true,
+    setupBusy: false,
+    backendForService: null,
+    backendLoading: false,
+    backendError: "",
+    backendStatus: null,
+    backendContacts: null,
+    backendQsign: null,
+    backendLogsText: "",
+    backendQrUrl: "",
+    backendContactQuery: "",
     wsConnected: false,
     connError: null,
     authRequired: false,
@@ -107,6 +146,8 @@ export function createInitialState(): AppState {
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "").split("?")[0];
   const segs = raw.split("/").filter(Boolean).map(decodeURIComponent);
+  if (segs[0] === "setup") return { name: "setup" };
+  if (segs[0] === "services" && segs[1]) return { name: "service", id: segs[1] };
   if (segs[0] === "services") return { name: "services" };
   if (segs[0] === "sessions") return { name: "sessions" };
   if (segs[0] === "channels" && segs[1]) return { name: "channel", id: segs[1] };
@@ -123,7 +164,9 @@ export function parseHash(hash: string): Route {
 
 export function navigate(route: Route): void {
   let hash = "#/";
-  if (route.name === "services") hash = "#/services";
+  if (route.name === "setup") hash = "#/setup";
+  else if (route.name === "services") hash = "#/services";
+  else if (route.name === "service") hash = `#/services/${encodeURIComponent(route.id)}`;
   else if (route.name === "sessions") hash = "#/sessions";
   else if (route.name === "channel") hash = `#/channels/${encodeURIComponent(route.id)}`;
   else if (route.name === "agents") hash = "#/agents";

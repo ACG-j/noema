@@ -65,20 +65,95 @@ export function renderAgentsView(state: AppState): string {
     })
     .join("");
 
+  const nativeServices = state.services.filter((s) => s.role === "native_agent" || s.id === "miyu_im");
+  const miyuProbe = state.setupProbe?.miyu;
+  const nativeCards = nativeServices
+    .map((svc) => {
+      const busy = state.serviceBusyId === svc.id;
+      const dotCls = svc.error ? "err" : svc.running ? "ok" : "off";
+      const imMissing = svc.id === "miyu_im" && miyuProbe && !miyuProbe.im_installed;
+      const modeText = svc.deploy_mode === "subos" ? `SubOS · ${svc.subos_name}` : "本机";
+      const peerLine = svc.peer_connected
+        ? `已接平台：${svc.peer_impl || "客户端"} ${svc.peer_version || ""}${svc.peer_id ? ` · ${svc.peer_id}` : ""}`
+        : svc.running
+          ? "运行中，等待协议端接入"
+          : "未运行";
+      return `
+        <article class="agent-card">
+          <div class="agent-top">
+            <div class="agent-title">
+              <i class="dot ${dotCls}"></i>
+              <span>${escapeHtml(svc.label)}</span>
+              <span class="tag primary">原生</span>
+              <span class="tag">${escapeHtml(modeText)}</span>
+            </div>
+            <span class="tag">${imMissing ? "待装 IM 插件" : "自带人设与 IM"}</span>
+          </div>
+          <p class="muted">${escapeHtml(peerLine)}；人设、记忆与群聊策略均由原厂管理，无需在 Noema 编辑 SOUL.md。</p>
+          <div class="actions">
+            ${imMissing ? `<button type="button" class="btn btn-sm" id="miyu-install-im-btn">安装 IM 插件</button>` : ""}
+            ${!svc.running && svc.can_start ? `<button type="button" class="btn btn-sm" data-native-act="start" data-native-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>启动</button>` : ""}
+            ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-native-act="restart" data-native-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>重启</button>` : ""}
+            ${svc.running && svc.can_stop ? `<button type="button" class="btn btn-danger btn-sm" data-native-act="stop" data-native-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>停止</button>` : ""}
+            <button type="button" class="btn btn-ghost btn-sm" id="native-open-setup">重新配对</button>
+            ${externalLinkBtn(svc.admin_url, "原厂面板")}
+          </div>
+        </article>`;
+    })
+    .join("");
+
   return `
     <header class="page-head">
       <div>
         <h1>AI 助手</h1>
-        <p class="muted">管理本机可用的对话后端；在「设置」或单个连接的齿轮里可随时切换使用哪一个。</p>
+        <p class="muted">原生助手（如 Miyu）自带完整 IM 与人设系统；下方托管后端（如 DSH、Agy）由 Noema 桥接通道。</p>
       </div>
-      <button type="button" class="btn btn-sm" id="ag-add-toggle">${state.showCreateAgent ? "收起" : "+ 添加助手"}</button>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="ag-open-setup">开箱配置</button>
+        <button type="button" class="btn btn-sm" id="ag-add-toggle">${state.showCreateAgent ? "收起" : "+ 添加后端"}</button>
+      </div>
     </header>
+    ${nativeServices.length ? `
+      <section class="block">
+        <div class="block-head"><h2>原生集成助手</h2></div>
+        <div class="grid-2">${nativeCards}</div>
+      </section>` : ""}
     ${createForm}
-    <div class="grid-2">${cards || `<div class="empty-box">暂无可用的 AI 助手。</div>`}</div>
+    <section class="block">
+      <div class="block-head"><h2>托管对话后端</h2></div>
+      <div class="grid-2">${cards || `<div class="empty-box">暂无托管对话后端。</div>`}</div>
+    </section>
   `;
 }
 
 export function bindAgentsView(root: HTMLElement, state: AppState, cb: ViewCb): void {
+  root.querySelector<HTMLButtonElement>("#ag-open-setup")?.addEventListener("click", () => navigate({ name: "setup" }));
+  root.querySelector<HTMLButtonElement>("#native-open-setup")?.addEventListener("click", () => navigate({ name: "setup" }));
+  root.querySelector<HTMLButtonElement>("#miyu-install-im-btn")?.addEventListener("click", () => {
+    void noemaApi
+      .setupInstallMiyuIm()
+      .then(() => cb.onMutated("已安装 Miyu IM 插件"))
+      .catch((err) => cb.onError(errorMessage(err)));
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-native-act]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.nativeId!;
+      const action = btn.dataset.nativeAct as "start" | "stop" | "restart";
+      state.serviceBusyId = id;
+      cb.onRerender();
+      void noemaApi
+        .serviceAction(id, action)
+        .then(() => {
+          state.serviceBusyId = null;
+          return cb.onMutated(`${id} 已${action === "start" ? "启动" : action === "stop" ? "停止" : "重启"}`);
+        })
+        .catch((err) => {
+          state.serviceBusyId = null;
+          cb.onRerender();
+          cb.onError(errorMessage(err));
+        });
+    });
+  });
   root.querySelector<HTMLButtonElement>("#ag-add-toggle")?.addEventListener("click", () => {
     state.showCreateAgent = !state.showCreateAgent;
     cb.onRerender();

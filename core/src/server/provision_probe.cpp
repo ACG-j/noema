@@ -1,0 +1,286 @@
+module noema.server;
+
+import std;
+import noema.model;
+import noema.process;
+import noema.subos;
+import mcpplibs.mwrap.boost.asio;
+import mcpplibs.mwrap.glaze;
+
+namespace noema::server::detail {
+
+struct MiyuConfigLeafStrVec {
+    std::vector<std::string> value{};
+};
+
+struct MiyuConfigLeafPortVec {
+    std::vector<std::uint16_t> value{};
+};
+
+struct MiyuHostsResp {
+    std::optional<MiyuConfigLeafStrVec> hosts{};
+};
+
+struct MiyuImStatusFile {
+    std::optional<bool> running{};
+    std::optional<std::int64_t> pid{};
+    struct Peer {
+        std::optional<bool> connected{};
+    };
+    std::optional<Peer> napcat{};
+};
+
+std::string trim_pv(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
+        s.remove_suffix(1);
+    }
+    return std::string{s};
+}
+
+std::filesystem::path expand_home_pv(std::string_view raw) {
+    if (raw.starts_with("~/")) {
+        if (const char* home = std::getenv("HOME"); home && *home != '\0') {
+            return std::filesystem::path{home} / raw.substr(2);
+        }
+    }
+    return std::filesystem::path{raw};
+}
+
+std::string find_host_binary(std::string_view name) {
+    if (auto found = noema::process::find_executable(name); found.has_value()) {
+        return found->string();
+    }
+    if (const char* home = std::getenv("HOME"); home && *home != '\0') {
+        std::array<std::filesystem::path, 3> extras{
+            std::filesystem::path{home} / ".local" / "bin" / name,
+            std::filesystem::path{home} / ".npm-global" / "bin" / name,
+            std::filesystem::path{"/usr/bin"} / name,
+        };
+        for (const auto& p : extras) {
+            std::error_code ec;
+            if (std::filesystem::exists(p, ec)) {
+                return p.string();
+            }
+        }
+    }
+    return {};
+}
+
+bool tcp_reachable(std::string_view host, std::uint16_t port) {
+    try {
+        boost::asio::io_context ioc{1};
+        boost::asio::ip::tcp::socket sock{ioc};
+        boost::system::error_code ec;
+        auto addr = boost::asio::ip::make_address(std::string{host}, ec);
+        if (ec) return false;
+        sock.connect({addr, port}, ec);
+        return !ec;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool parse_miyu_hosts(std::string_view json_text, std::vector<std::string>& out) {
+    auto pos = json_text.find("\"value\"");
+    if (pos == std::string_view::npos) return false;
+    auto lb = json_text.find('[', pos);
+    auto rb = lb == std::string_view::npos ? std::string_view::npos : json_text.find(']', lb);
+    if (lb == std::string_view::npos || rb == std::string_view::npos) return false;
+    std::string arr{json_text.substr(lb, rb - lb + 1)};
+    std::vector<std::string> parsed;
+    if (glz::read_json(parsed, arr)) return false;
+    out = std::move(parsed);
+    return true;
+}
+
+bool parse_miyu_ports(std::string_view json_text, std::vector<std::uint16_t>& out) {
+    auto pos = json_text.find("\"value\"");
+    if (pos == std::string_view::npos) return false;
+    auto lb = json_text.find('[', pos);
+    auto rb = lb == std::string_view::npos ? std::string_view::npos : json_text.find(']', lb);
+    if (lb == std::string_view::npos || rb == std::string_view::npos) return false;
+    std::string arr{json_text.substr(lb, rb - lb + 1)};
+    std::vector<std::uint16_t> parsed;
+    if (glz::read_json(parsed, arr)) return false;
+    out = std::move(parsed);
+    return true;
+}
+
+bool subos_exists(std::string_view name) {
+    const char* home = std::getenv("HOME");
+    if (!home || *home == '\0') return false;
+    std::error_code ec;
+    return std::filesystem::is_directory(std::filesystem::path{home} / ".xlings" / "subos" / name, ec);
+}
+
+bool is_miyu_im_installed(const std::string& miyu_cmd, std::string_view subos_name = {}) {
+    noema::process::RunSpec spec{
+        .executable = miyu_cmd,
+        .args = {"pkg", "list"},
+    };
+    if (!subos_name.empty()) {
+        spec = noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(subos_name, miyu_cmd, {"pkg", "list"}));
+    }
+    auto res = noema::process::run_capture(spec);
+    if (!res || res->exit_code != 0) return false;
+    std::string_view out = res->stdout_text;
+    while (!out.empty()) {
+        auto nl = out.find('\n');
+        auto line = nl == std::string_view::npos ? out : out.substr(0, nl);
+        if (line.starts_with("im:") || line.starts_with("im ")) {
+            return true;
+        }
+        if (nl == std::string_view::npos) break;
+        out.remove_prefix(nl + 1);
+    }
+    return false;
+}
+
+noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config) {
+    noema::model::SetupProbe probe{};
+
+    // 1. xlings & xim:deepsuki-qqnt
+    auto xlings_path = noema::subos::resolve_xlings_bin("xlings");
+    if (noema::process::find_executable(xlings_path).has_value()) {
+        probe.xlings.available = true;
+        probe.xlings.path = xlings_path;
+        if (auto ver = noema::process::run_capture({.executable = xlings_path, .args = {"--version"}}); ver && ver->exit_code == 0) {
+            probe.xlings.version = trim_pv(ver->stdout_text);
+        }
+        if (auto info = noema::process::run_capture({.executable = xlings_path, .args = {"info", "xim:deepsuki-qqnt"}});
+            info && info->exit_code == 0) {
+            std::istringstream iss{info->stdout_text};
+            std::string line;
+            while (std::getline(iss, line)) {
+                auto t = trim_pv(line);
+                if (t.starts_with("available")) {
+                    probe.xlings.deepsuki_available = true;
+                    auto sp = t.rfind(' ');
+                    if (sp != std::string::npos) probe.xlings.deepsuki_version = trim_pv(t.substr(sp + 1));
+                } else if (t.starts_with("selected installed") && t.find("yes") != std::string::npos) {
+                    probe.xlings.deepsuki_installed = true;
+                }
+            }
+        }
+    }
+
+    // 2. Miyu (host + subos)
+    probe.miyu.official_install_cmd = "curl -fsSL https://shorin.xyz/miyusetup | sh -s -- --home";
+    probe.miyu.host_path = find_host_binary("miyu");
+    probe.miyu.host_installed = !probe.miyu.host_path.empty();
+    if (probe.miyu.host_installed) {
+        if (auto ver = noema::process::run_capture({.executable = probe.miyu.host_path, .args = {"--version"}}); ver && ver->exit_code == 0) {
+            probe.miyu.version = trim_pv(ver->stdout_text);
+        }
+        probe.miyu.im_installed = is_miyu_im_installed(probe.miyu.host_path);
+        if (auto hosts = noema::process::run_capture(
+                {.executable = probe.miyu.host_path, .args = {"config", "get", "im.qq.hosts", "--format", "json"}});
+            hosts && hosts->exit_code == 0) {
+            parse_miyu_hosts(hosts->stdout_text, probe.miyu.im_hosts);
+        }
+        if (auto ports = noema::process::run_capture(
+                {.executable = probe.miyu.host_path, .args = {"config", "get", "im.qq.ports", "--format", "json"}});
+            ports && ports->exit_code == 0) {
+            parse_miyu_ports(ports->stdout_text, probe.miyu.im_ports);
+        }
+    }
+
+    auto im_status_path = expand_home_pv("~/.miyu/var/lib/im/status.json");
+    std::error_code ec;
+    if (std::filesystem::exists(im_status_path, ec)) {
+        std::ifstream ifs(im_status_path, std::ios::binary);
+        std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        MiyuImStatusFile st{};
+        constexpr auto kOpts = glz::opts{.error_on_unknown_keys = false};
+        if (!glz::read<kOpts>(st, content)) {
+            if (st.running.has_value()) {
+                probe.miyu.im_running = *st.running;
+            } else if (st.pid.has_value() && *st.pid > 0) {
+                probe.miyu.im_running = std::filesystem::exists("/proc/" + std::to_string(*st.pid), ec);
+            }
+            if (st.napcat.has_value()) {
+                probe.miyu.im_peer_connected = st.napcat->connected.value_or(false);
+            }
+        }
+    }
+
+    probe.miyu.subos_exists = subos_exists(probe.miyu.subos_name);
+    if (probe.miyu.subos_exists && probe.xlings.available) {
+        auto chk = noema::process::run_capture(
+            noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(probe.miyu.subos_name, "sh", {"-c", "test -x \"$HOME/.local/bin/miyu\""})));
+        probe.miyu.subos_installed = chk && chk->exit_code == 0;
+    }
+
+    // 3. DeepSuki backend
+    probe.deepsuki.subos_exists = subos_exists(probe.deepsuki.subos_name);
+    probe.deepsuki.systemd_unit_exists =
+        std::filesystem::exists(expand_home_pv("~/.config/systemd/user/noema-qq-deepsuki.service"), ec);
+    for (const auto& svc : config.services) {
+        if (svc.id == "qq_deepsuki" || svc.backend_kind == "onebot_webui") {
+            probe.deepsuki.id = svc.id;
+            probe.deepsuki.service_registered = true;
+            probe.deepsuki.backend_url = svc.backend_url;
+            if (!svc.backend_env_file.empty()) {
+                probe.deepsuki.has_env_file = std::filesystem::exists(expand_home_pv(svc.backend_env_file), ec);
+            }
+            break;
+        }
+    }
+    if (!probe.deepsuki.has_env_file) {
+        probe.deepsuki.has_env_file = std::filesystem::exists(expand_home_pv("~/.local/state/noema/subos/qq-deepsuki/env"), ec);
+    }
+    if (probe.deepsuki.backend_url.empty()) {
+        probe.deepsuki.backend_url = "http://127.0.0.1:6099";
+    }
+    if (probe.deepsuki.systemd_unit_exists) {
+        auto act = noema::process::run_capture({.executable = "systemctl", .args = {"--user", "is-active", "noema-qq-deepsuki.service"}});
+        probe.deepsuki.running = act && act->exit_code == 0 && trim_pv(act->stdout_text) == "active";
+    }
+    probe.deepsuki.webui_reachable = tcp_reachable("127.0.0.1", 6099);
+
+    // 4. Local CLI/ACP agents
+    struct Spec {
+        std::string_view id;
+        std::string_view label;
+        std::string_view cmd;
+        std::vector<std::string> args;
+    };
+    const std::array<Spec, 4> specs{{
+        {"dsh", "DSH (ACP)", "dsh", {"--profile", "acp"}},
+        {"agy", "Agy (ACP)", "agy", {"acp"}},
+        {"claude", "Claude Code", "claude", {}},
+        {"codex", "Codex", "codex", {}},
+    }};
+    for (const auto& s : specs) {
+        auto p = find_host_binary(s.cmd);
+        probe.cli_agents.push_back(noema::model::SetupCliAgentProbe{
+            .id = std::string{s.id},
+            .label = std::string{s.label},
+            .command = std::string{s.cmd},
+            .args = s.args,
+            .installed = !p.empty(),
+            .path = std::move(p),
+        });
+    }
+
+    // 5. Overall active mode / readiness
+    bool has_miyu_svc = std::ranges::any_of(config.services, [](const auto& s) {
+        return s.id == "miyu_im" || s.role == "native_agent";
+    });
+    if (has_miyu_svc && probe.miyu.im_installed) {
+        probe.active_mode = "miyu";
+        probe.active_agent = "miyu";
+        probe.ready = probe.miyu.im_running && probe.deepsuki.running;
+    } else if (!config.default_agent_id.empty()) {
+        probe.active_mode = "acp";
+        probe.active_agent = config.default_agent_id;
+        probe.ready = !config.agents.empty();
+    }
+
+    return probe;
+}
+
+}  // namespace noema::server::detail

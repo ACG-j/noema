@@ -167,9 +167,12 @@ noema::model::ManagedServiceState probe_service(const noema::model::ManagedServi
         .label = cfg.label.empty() ? cfg.id : cfg.label,
         .role = cfg.role,
         .kind = cfg.kind,
+        .deploy_mode = cfg.deploy_mode,
         .unit = cfg.unit,
         .subos_name = cfg.subos_name,
         .admin_url = cfg.admin_url,
+        .backend_kind = cfg.backend_kind,
+        .has_backend = !cfg.backend_kind.empty() && !cfg.backend_url.empty(),
         .note = cfg.note,
     };
 
@@ -219,10 +222,11 @@ noema::model::ManagedServiceState probe_service(const noema::model::ManagedServi
     st.can_stop = !cfg.command.empty() && !cfg.stop_args.empty();
     st.can_restart = !cfg.command.empty() && !cfg.restart_args.empty();
     if (!cfg.command.empty() && !cfg.status_args.empty()) {
-        auto res = noema::process::run_capture(noema::process::RunSpec{
-            .executable = cfg.command,
-            .args = cfg.status_args,
-        });
+        noema::process::RunSpec spec{.executable = cfg.command, .args = cfg.status_args};
+        if (!cfg.subos_name.empty()) {
+            spec = noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(cfg.subos_name, cfg.command, cfg.status_args));
+        }
+        auto res = noema::process::run_capture(spec);
         if (!res) {
             st.error = res.error();
             return st;
@@ -278,10 +282,11 @@ std::expected<void, std::string> run_service_action(
     if (!args || args->empty()) {
         return std::unexpected("action '" + std::string{action} + "' is not configured for service '" + cfg.id + "'");
     }
-    auto res = noema::process::run_capture(noema::process::RunSpec{
-        .executable = cfg.command,
-        .args = *args,
-    });
+    noema::process::RunSpec spec{.executable = cfg.command, .args = *args};
+    if (!cfg.subos_name.empty()) {
+        spec = noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(cfg.subos_name, cfg.command, *args));
+    }
+    auto res = noema::process::run_capture(spec);
     if (!res) return std::unexpected(res.error());
     if (res->exit_code != 0) {
         return std::unexpected(trim_copy(res->stderr_text.empty() ? res->stdout_text : res->stderr_text));
@@ -361,6 +366,10 @@ HttpResponseData ControlServer::handle_services(const HttpRequestData& request, 
         auto encoded = noema::model::to_json(probe_service(*it));
         if (!encoded) return svc_error(500, "serialize_failed");
         return svc_json(200, std::move(*encoded));
+    }
+
+    if (segs.size() >= 6 && segs[4] == "backend") {
+        return handle_service_backend(*it, request, match);
     }
 
     if (segs.size() == 5 && segs[4] == "logs") {

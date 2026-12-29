@@ -1,10 +1,11 @@
 import { noemaApi, type ManagedServiceState } from "../api";
-import { type AppState } from "../store";
+import { navigate, type AppState } from "../store";
 import { errorMessage, escapeHtml, externalLinkBtn } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
 function roleLabel(role: string): string {
   if (role === "channel") return "协议端";
+  if (role === "native_agent") return "原生助手";
   if (role === "agent") return "Agent 接入";
   if (role === "sandbox") return "沙箱";
   return "服务";
@@ -33,6 +34,7 @@ function renderServiceCard(svc: ManagedServiceState, busyId: string | null): str
       <div class="dim">${statusLabel}${peerLine ? ` · ${escapeHtml(peerLine)}` : ""}</div>
       ${svc.error ? `<div class="muted" style="color:var(--err)">${escapeHtml(svc.error)}</div>` : ""}
       <div class="actions">
+        ${svc.has_backend ? `<button type="button" class="btn btn-sm" data-svc-open="${escapeHtml(svc.id)}">登录与管理</button>` : ""}
         ${!svc.running && svc.can_start ? `<button type="button" class="btn btn-sm" data-svc-action="start" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? "处理中..." : "启动"}</button>` : ""}
         ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="restart" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? "处理中..." : "重启"}</button>` : ""}
         ${svc.running && svc.can_stop ? `<button type="button" class="btn btn-danger btn-sm" data-svc-action="stop" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>停止</button>` : ""}
@@ -117,6 +119,10 @@ export function renderServicesView(state: AppState): string {
 export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb): void {
   root.querySelector<HTMLButtonElement>("#services-refresh")?.addEventListener("click", () => {
     void cb.onMutated("状态已刷新");
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-svc-open]").forEach((btn) => {
+    btn.addEventListener("click", () => navigate({ name: "service", id: btn.dataset.svcOpen! }));
   });
 
   root.querySelectorAll<HTMLButtonElement>("[data-svc-action]").forEach((btn) => {

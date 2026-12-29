@@ -3,7 +3,9 @@ import { ApiError, eventsWsUrl, getApiToken, noemaApi, setApiToken, type NoemaEv
 import { agentCap, createInitialState, navigate, parseHash, type AppState } from "./store";
 import { errorMessage, escapeHtml } from "./ui";
 import { bindHomeView, renderHomeView } from "./views/home_view";
+import { bindSetupView, renderSetupView } from "./views/setup_view";
 import { bindServicesView, renderServicesView } from "./views/services_view";
+import { bindServiceDetailView, renderServiceDetailView } from "./views/service_detail_view";
 import { bindSessionsView, renderSessionsView } from "./views/sessions_view";
 import { bindChannelDetailView, renderChannelDetailView } from "./views/channel_detail_view";
 import { bindAgentsView, renderAgentsView } from "./views/agents_view";
@@ -17,6 +19,7 @@ const state: AppState = createInitialState();
 let wsSocket: WebSocket | null = null;
 let wsRetryMs = 1000;
 let wsRetryTimer: number | null = null;
+let setupPollTimer: number | null = null;
 let noticeTimer: number | null = null;
 
 function setNotice(kind: "ok" | "err", text: string): void {
@@ -32,7 +35,7 @@ function setNotice(kind: "ok" | "err", text: string): void {
 
 function canLiveRerender(): boolean {
   if (state.showTokenModal || state.showCreateModal || state.showCreateAgent) return false;
-  if (state.route.name === "channel" || state.route.name === "settings") return false;
+  if (state.route.name === "channel" || state.route.name === "settings" || state.route.name === "setup" || state.route.name === "service") return false;
   if (state.route.name === "agent" && state.route.sub !== "activity") return false;
   if (state.route.name === "logs" && state.logPaused) return false;
   return true;
@@ -55,15 +58,66 @@ function maybeLoadPersona(): void {
     .finally(() => { state.personaLoading = false; render(); });
 }
 
+function startSetupPoll(): void {
+  if (setupPollTimer !== null) return;
+  setupPollTimer = window.setInterval(() => {
+    void noemaApi
+      .setupStatus()
+      .then((job) => {
+        state.setupJob = job;
+        if (!job.running) {
+          if (setupPollTimer !== null) { window.clearInterval(setupPollTimer); setupPollTimer = null; }
+          void refreshAll();
+        } else {
+          render();
+        }
+      })
+      .catch(() => {
+        if (setupPollTimer !== null) { window.clearInterval(setupPollTimer); setupPollTimer = null; }
+      });
+  }, 1200);
+}
+
+function loadServiceBackend(force = false): void {
+  const route = state.route;
+  if (route.name !== "service") return;
+  const svc = state.services.find((s) => s.id === route.id);
+  if (!svc || !svc.has_backend) return;
+  if (!force && state.backendForService === svc.id && (state.backendLoading || state.backendStatus)) return;
+  const targetId = svc.id;
+  state.backendForService = targetId;
+  state.backendLoading = true;
+  state.backendError = "";
+  void Promise.all([
+    noemaApi.backendStatus(targetId),
+    noemaApi.backendContacts(targetId).catch(() => null),
+    noemaApi.backendQsign(targetId).catch(() => null),
+  ])
+    .then(([status, contacts, qsign]) => {
+      state.backendStatus = status;
+      state.backendContacts = contacts;
+      state.backendQsign = qsign;
+      state.backendError = "";
+    })
+    .catch((err) => {
+      state.backendError = errorMessage(err);
+    })
+    .finally(() => {
+      state.backendLoading = false;
+      render();
+    });
+}
+
 async function refreshAll(): Promise<void> {
   try {
-    const [, capabilities, settings, status, channels, agents, sessions, logs, services, subosList, subosPs] = await Promise.all([
+    const [, capabilities, settings, status, channels, agents, sessions, logs, services, subosList, subosPs, setupProbe] = await Promise.all([
       noemaApi.health(), noemaApi.capabilities(), noemaApi.settings(),
       noemaApi.status(), noemaApi.channels(), noemaApi.agents(),
       noemaApi.sessions(), noemaApi.logs(0, 200, "all"),
       noemaApi.services(),
       noemaApi.subosList().catch(() => ({ entries: [] })),
       noemaApi.subosPs().catch(() => []),
+      noemaApi.setupProbe().catch(() => null),
     ]);
     state.capabilities = capabilities;
     state.settings = settings;
@@ -75,9 +129,11 @@ async function refreshAll(): Promise<void> {
     state.services = services;
     state.subosEntries = subosList.entries ?? [];
     state.subosSessions = subosPs;
+    state.setupProbe = setupProbe;
     state.connError = null;
     state.authRequired = false;
     maybeLoadPersona();
+    loadServiceBackend(false);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
       state.authRequired = true;
@@ -182,13 +238,16 @@ function render(): void {
 
   const isActive = (n: string) => {
     if (n === "home") return state.route.name === "home" || state.route.name === "channel";
+    if (n === "services") return state.route.name === "services" || state.route.name === "service";
     if (n === "agents") return state.route.name === "agents" || state.route.name === "agent";
     return state.route.name === n;
   };
 
   let viewHtml = "";
   if (state.route.name === "home") viewHtml = renderHomeView(state);
+  else if (state.route.name === "setup") viewHtml = renderSetupView(state);
   else if (state.route.name === "services") viewHtml = renderServicesView(state);
+  else if (state.route.name === "service") viewHtml = renderServiceDetailView(state, state.route.id);
   else if (state.route.name === "sessions") viewHtml = renderSessionsView(state);
   else if (state.route.name === "channel") viewHtml = renderChannelDetailView(state, state.route.id);
   else if (state.route.name === "agents") viewHtml = renderAgentsView(state);
@@ -209,6 +268,7 @@ function render(): void {
         </div>
         <nav class="nav">
           <button type="button" class="nav-btn ${isActive("home") ? "active" : ""}" data-nav="home">首页</button>
+          <button type="button" class="nav-btn ${isActive("setup") ? "active" : ""}" data-nav="setup">开箱配置</button>
           <button type="button" class="nav-btn ${isActive("services") ? "active" : ""}" data-nav="services">服务与环境</button>
           <button type="button" class="nav-btn ${isActive("sessions") ? "active" : ""}" data-nav="sessions">会话设置</button>
           <button type="button" class="nav-btn ${isActive("agents") ? "active" : ""}" data-nav="agents">AI 助手</button>
@@ -232,7 +292,7 @@ function render(): void {
   `;
 
   root.querySelectorAll<HTMLButtonElement>("[data-nav]").forEach((btn) => {
-    btn.addEventListener("click", () => navigate({ name: btn.dataset.nav as "home" | "services" | "sessions" | "agents" | "logs" | "settings" }));
+    btn.addEventListener("click", () => navigate({ name: btn.dataset.nav as "home" | "setup" | "services" | "sessions" | "agents" | "logs" | "settings" }));
   });
   root.querySelector<HTMLButtonElement>("#global-refresh")?.addEventListener("click", () => void refreshAll());
   root.querySelector<HTMLButtonElement>("#create-conn-cancel")?.addEventListener("click", () => { state.showCreateModal = false; render(); });
@@ -272,7 +332,9 @@ function render(): void {
   const cb = { onMutated: async (msg: string) => { await refreshAll(); if (msg) setNotice("ok", msg); }, onError: (msg: string) => setNotice("err", msg), onRerender: () => render() };
 
   if (state.route.name === "home") bindHomeView(host, state, () => render(), () => { state.showCreateModal = true; render(); });
+  else if (state.route.name === "setup") bindSetupView(host, state, cb, startSetupPoll);
   else if (state.route.name === "services") bindServicesView(host, state, cb);
+  else if (state.route.name === "service") bindServiceDetailView(host, state, state.route.id, cb, loadServiceBackend);
   else if (state.route.name === "sessions") bindSessionsView(host, cb);
   else if (state.route.name === "channel") bindChannelDetailView(host, state, state.route.id, cb);
   else if (state.route.name === "agents") bindAgentsView(host, state, cb);
@@ -285,6 +347,10 @@ window.addEventListener("hashchange", () => {
   const prev = state.route;
   state.route = parseHash(window.location.hash);
   if (state.route.name === "agent" && (prev.name !== "agent" || prev.id !== state.route.id)) state.personaLoadedFor = null;
+  if (state.route.name === "service" && (prev.name !== "service" || prev.id !== state.route.id)) {
+    state.backendForService = null;
+    loadServiceBackend(true);
+  }
   maybeLoadPersona();
   render();
 });

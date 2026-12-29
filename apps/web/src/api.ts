@@ -115,9 +115,12 @@ export interface ManagedServiceState {
   label: string;
   role: string;
   kind: string;
+  deploy_mode: string;
   unit: string;
   subos_name: string;
   admin_url: string;
+  backend_kind: string;
+  has_backend: boolean;
   note: string;
   running: boolean;
   can_start: boolean;
@@ -157,6 +160,116 @@ export interface SubOsSession {
   started: string;
   sandbox_pid: number;
   detached: boolean;
+}
+
+export interface SetupXlingsProbe {
+  available: boolean;
+  path: string;
+  version: string;
+  deepsuki_available: boolean;
+  deepsuki_installed: boolean;
+  deepsuki_version: string;
+}
+
+export interface SetupMiyuProbe {
+  host_installed: boolean;
+  host_path: string;
+  version: string;
+  im_installed: boolean;
+  im_running: boolean;
+  im_peer_connected: boolean;
+  im_hosts: string[];
+  im_ports: number[];
+  subos_exists: boolean;
+  subos_name: string;
+  subos_installed: boolean;
+  official_install_cmd: string;
+}
+
+export interface SetupBackendProbe {
+  id: string;
+  service_registered: boolean;
+  subos_exists: boolean;
+  subos_name: string;
+  systemd_unit_exists: boolean;
+  running: boolean;
+  webui_reachable: boolean;
+  has_env_file: boolean;
+  backend_url: string;
+}
+
+export interface SetupCliAgentProbe {
+  id: string;
+  label: string;
+  command: string;
+  args: string[];
+  installed: boolean;
+  path: string;
+}
+
+export interface SetupProbe {
+  xlings: SetupXlingsProbe;
+  miyu: SetupMiyuProbe;
+  deepsuki: SetupBackendProbe;
+  cli_agents: SetupCliAgentProbe[];
+  active_mode: string;
+  active_agent: string;
+  ready: boolean;
+}
+
+export interface SetupApplyRequest {
+  default_agent: string;
+  miyu_mode: "host" | "subos";
+  channel_platform: string;
+  channel_backend: string;
+  deepsuki_port: number;
+  deploy_missing: boolean;
+  start_services: boolean;
+}
+
+export interface SetupStepResult {
+  step: string;
+  status: string;
+  detail: string;
+}
+
+export interface SetupJobStatus {
+  running: boolean;
+  ok: boolean;
+  phase: string;
+  error: string;
+  next_route: string;
+  steps: SetupStepResult[];
+}
+
+export interface BackendStatus {
+  qq?: string;
+  onebot?: string;
+  qsign?: string;
+  event_stream?: boolean;
+  login_sign?: string;
+  account?: { user_id?: string | number; uin?: string | number; nickname?: string; name?: string };
+  version?: { app_name?: string; app_version?: string; protocol_version?: string };
+}
+
+export interface BackendContactItem {
+  user_id?: string | number;
+  group_id?: string | number;
+  nickname?: string;
+  remark?: string;
+  group_name?: string;
+  member_count?: number;
+}
+
+export interface BackendContacts {
+  friends?: BackendContactItem[];
+  groups?: BackendContactItem[];
+}
+
+export interface BackendQsignStatus {
+  ok?: boolean;
+  worker_count?: number;
+  runtime_ready?: boolean;
 }
 
 export interface DispatchRequest {
@@ -307,6 +420,32 @@ export const noemaApi = {
     requestJson<ManagedServiceState>(`/services/${encodeURIComponent(id)}/${action}`, { method: "POST" }),
   serviceLogs: (id: string, lines = 80) =>
     requestJson<ServiceLogsResponse>(`/services/${encodeURIComponent(id)}/logs?lines=${lines}`),
+  backendStatus: (id: string) =>
+    requestJson<BackendStatus>(`/services/${encodeURIComponent(id)}/backend/status`),
+  backendContacts: (id: string) =>
+    requestJson<BackendContacts>(`/services/${encodeURIComponent(id)}/backend/contacts`),
+  backendQsign: (id: string) =>
+    requestJson<BackendQsignStatus>(`/services/${encodeURIComponent(id)}/backend/qsign`),
+  backendLogs: (id: string) =>
+    requestJson<unknown>(`/services/${encodeURIComponent(id)}/backend/logs`),
+  backendLoginStart: (id: string) =>
+    requestJson<unknown>(`/services/${encodeURIComponent(id)}/backend/login/start`, { method: "POST", body: "{}" }),
+  backendLogout: (id: string) =>
+    requestJson<unknown>(`/services/${encodeURIComponent(id)}/backend/logout`, { method: "POST", body: "{}" }),
+  backendQrBlob: async (id: string): Promise<Blob> => {
+    const res = await fetch(`${API_BASE}/services/${encodeURIComponent(id)}/backend/qr?t=${Date.now()}`, {
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+    if (!res.ok) throw await parseError(res, `/services/${id}/backend/qr`);
+    return res.blob();
+  },
+  setupProbe: () => requestJson<SetupProbe>("/setup/probe"),
+  setupStatus: () => requestJson<SetupJobStatus>("/setup/status"),
+  setupApply: (payload: SetupApplyRequest) =>
+    requestJson<SetupJobStatus>("/setup/apply", { method: "POST", body: JSON.stringify(payload) }),
+  setupInstallMiyuIm: () =>
+    requestJson<{ ok: boolean; plugin: string }>("/setup/miyu/install-im", { method: "POST", body: "{}" }),
   subosList: () => requestJson<SubOsListResponse>("/subos"),
   subosPs: () => requestJson<SubOsSession[]>("/subos/ps"),
   subosLogs: (name: string, lines = 80) =>

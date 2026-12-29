@@ -269,3 +269,52 @@ UTest services_api_probe_and_actions{
 
         std::filesystem::remove_all(tmp);
     }};
+
+UTest setup_and_backend_guard{
+    "REST /api/v1/setup/status, /probe, and backend proxy guards behave fail-fast",
+    tag{"server"},
+    [] {
+        noema::model::AppConfig cfg{
+            .services = {
+                {
+                    .id = "plain_svc",
+                    .label = "Plain",
+                    .role = "channel",
+                    .kind = "command",
+                },
+                {
+                    .id = "wb_svc",
+                    .label = "WebUI",
+                    .role = "channel",
+                    .kind = "command",
+                    .backend_kind = "onebot_webui",
+                    .backend_url = "http://127.0.0.1:6099",
+                },
+            },
+        };
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+
+        auto list = srv.handle_http_request({.method = "GET", .target = "/api/v1/services"});
+        expect(eq(list.status, 200u));
+        expect(list.body.contains(R"("has_backend": true)"));
+
+        auto unsupported = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/plain_svc/backend/status"});
+        expect(eq(unsupported.status, 400u));
+        expect(unsupported.body.contains("backend_unsupported"));
+
+        auto unknown_route = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/wb_svc/backend/nope"});
+        expect(eq(unknown_route.status, 404u));
+
+        auto status = srv.handle_http_request({.method = "GET", .target = "/api/v1/setup/status"});
+        expect(eq(status.status, 200u));
+        expect(status.body.contains(R"("running": false)"));
+
+        auto bad_mode = srv.handle_http_request({
+            .method = "POST",
+            .target = "/api/v1/setup/apply",
+            .body = R"({"default_agent":"miyu","miyu_mode":"invalid"})",
+        });
+        expect(eq(bad_mode.status, 400u));
+        expect(bad_mode.body.contains("invalid_miyu_mode"));
+    }};

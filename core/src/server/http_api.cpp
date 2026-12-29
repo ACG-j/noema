@@ -9,6 +9,8 @@ import mcpplibs.mwrap.boost.beast;
 namespace noema::server::detail {
 
 std::shared_ptr<ControlServer::EventHub> make_event_hub();
+std::shared_ptr<ControlServer::BackendSessionCache> make_backend_session_cache();
+std::shared_ptr<ControlServer::SetupState> make_setup_state();
 void accept_event_ws(
     const std::shared_ptr<ControlServer::EventHub>& hub,
     boost::asio::ip::tcp::socket socket,
@@ -222,7 +224,9 @@ ControlServer::ControlServer(noema::model::AppConfig config, noema::router::Rout
       started_at_ms_(std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count()),
-      events_(detail::make_event_hub()) {}
+      events_(detail::make_event_hub()),
+      backend_sessions_(detail::make_backend_session_cache()),
+      setup_(detail::make_setup_state()) {}
 
 ControlServer::~ControlServer() {
     stop();

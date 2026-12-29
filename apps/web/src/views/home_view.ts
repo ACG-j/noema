@@ -53,7 +53,7 @@ export function renderHomeView(state: AppState): string {
             <div class="conn-sub">${escapeHtml(sub)}</div>
             <div class="conn-meta"><i class="dot ${dotCls}"></i><span>${svc.running ? "运行中" : "已停止"}</span></div>
           </div>
-          <button type="button" class="icon-btn" title="管理服务" data-go-services="1">${GEAR_SVG}</button>
+          <button type="button" class="icon-btn" title="${svc.has_backend ? "登录与管理" : "管理服务"}" data-go-service="${svc.has_backend ? escapeHtml(svc.id) : ""}">${GEAR_SVG}</button>
         </div>`;
     })
     .join("");
@@ -61,7 +61,19 @@ export function renderHomeView(state: AppState): string {
   return `
     <header class="page-head">
       <h1>首页</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="home-open-setup">开箱配置</button>
     </header>
+
+    ${state.setupProbe && !state.setupProbe.ready ? `
+    <section class="block">
+      <div class="strip-card">
+        <div class="strip-main">
+          <strong>还有组件未就绪</strong>
+          <span>打开「开箱配置」一键安装、配通 Miyu 和 DeepSuki</span>
+        </div>
+        <button type="button" class="btn btn-sm" id="home-banner-setup">去配置</button>
+      </div>
+    </section>` : ""}
 
     ${state.services.length ? `
     <section class="block">
@@ -142,9 +154,15 @@ export function renderHomeView(state: AppState): string {
 
 export function bindHomeView(root: HTMLElement, state: AppState, rerender: () => void, openCreate: () => void): void {
   root.querySelector<HTMLButtonElement>("#home-new-conn")?.addEventListener("click", openCreate);
+  root.querySelector<HTMLButtonElement>("#home-open-setup")?.addEventListener("click", () => navigate({ name: "setup" }));
+  root.querySelector<HTMLButtonElement>("#home-banner-setup")?.addEventListener("click", () => navigate({ name: "setup" }));
   root.querySelector<HTMLButtonElement>("#home-go-services")?.addEventListener("click", () => navigate({ name: "services" }));
-  root.querySelectorAll<HTMLButtonElement>("[data-go-services]").forEach((btn) => {
-    btn.addEventListener("click", () => navigate({ name: "services" }));
+  root.querySelectorAll<HTMLButtonElement>("[data-go-service]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.goService;
+      if (id) navigate({ name: "service", id });
+      else navigate({ name: "services" });
+    });
   });
   root.querySelector<HTMLButtonElement>("#home-go-sessions")?.addEventListener("click", () => navigate({ name: "sessions" }));
   root.querySelector<HTMLButtonElement>("#home-go-settings")?.addEventListener("click", () => navigate({ name: "settings" }));

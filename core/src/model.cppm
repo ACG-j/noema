@@ -40,6 +40,7 @@ struct ManagedServiceConfig {
     std::string label{};
     std::string role{"service"};
     std::string kind{"command"};
+    std::string deploy_mode{};
     std::string unit{};
     std::string subos_name{};
     std::string command{};
@@ -51,6 +52,9 @@ struct ManagedServiceConfig {
     std::string status_file{};
     std::string log_file{};
     std::string admin_url{};
+    std::string backend_kind{};
+    std::string backend_url{};
+    std::string backend_env_file{};
     std::string note{};
 };
 
@@ -59,9 +63,12 @@ struct ManagedServiceState {
     std::string label{};
     std::string role{};
     std::string kind{};
+    std::string deploy_mode{};
     std::string unit{};
     std::string subos_name{};
     std::string admin_url{};
+    std::string backend_kind{};
+    bool has_backend{false};
     std::string note{};
     bool running{false};
     bool can_start{false};
@@ -73,6 +80,86 @@ struct ManagedServiceState {
     std::string peer_version{};
     std::string status_text{};
     std::string error{};
+};
+
+struct SetupXlingsProbe {
+    bool available{false};
+    std::string path{};
+    std::string version{};
+    bool deepsuki_available{false};
+    bool deepsuki_installed{false};
+    std::string deepsuki_version{};
+};
+
+struct SetupMiyuProbe {
+    bool host_installed{false};
+    std::string host_path{};
+    std::string version{};
+    bool im_installed{false};
+    bool im_running{false};
+    bool im_peer_connected{false};
+    std::vector<std::string> im_hosts{};
+    std::vector<std::uint16_t> im_ports{};
+    bool subos_exists{false};
+    std::string subos_name{"noema-miyu"};
+    bool subos_installed{false};
+    std::string official_install_cmd{};
+};
+
+struct SetupBackendProbe {
+    std::string id{"qq_deepsuki"};
+    bool service_registered{false};
+    bool subos_exists{false};
+    std::string subos_name{"noema-qq-deepsuki"};
+    bool systemd_unit_exists{false};
+    bool running{false};
+    bool webui_reachable{false};
+    bool has_env_file{false};
+    std::string backend_url{};
+};
+
+struct SetupCliAgentProbe {
+    std::string id{};
+    std::string label{};
+    std::string command{};
+    std::vector<std::string> args{};
+    bool installed{false};
+    std::string path{};
+};
+
+struct SetupProbe {
+    SetupXlingsProbe xlings{};
+    SetupMiyuProbe miyu{};
+    SetupBackendProbe deepsuki{};
+    std::vector<SetupCliAgentProbe> cli_agents{};
+    std::string active_mode{};
+    std::string active_agent{};
+    bool ready{false};
+};
+
+struct SetupApplyRequest {
+    std::string default_agent{"miyu"};
+    std::string miyu_mode{"host"};
+    std::string channel_platform{"qq"};
+    std::string channel_backend{"deepsuki"};
+    std::uint16_t deepsuki_port{8301};
+    bool deploy_missing{true};
+    bool start_services{true};
+};
+
+struct SetupStepResult {
+    std::string step{};
+    std::string status{"ok"};
+    std::string detail{};
+};
+
+struct SetupJobStatus {
+    bool running{false};
+    bool ok{false};
+    std::string phase{};
+    std::string error{};
+    std::string next_route{};
+    std::vector<SetupStepResult> steps{};
 };
 
 struct ServiceLogsResponse {
@@ -255,6 +342,9 @@ std::expected<std::string, std::string> to_json(const std::vector<ManagedService
 std::expected<std::string, std::string> to_json(const ManagedServiceState& state);
 std::expected<std::string, std::string> to_json(const std::vector<ManagedServiceState>& states);
 std::expected<std::string, std::string> to_json(const ServiceLogsResponse& logs);
+std::expected<std::string, std::string> to_json(const SetupProbe& probe);
+std::expected<SetupApplyRequest, std::string> parse_setup_apply_json(std::string_view json_text);
+std::expected<std::string, std::string> to_json(const SetupJobStatus& status);
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const SettingsSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);
