@@ -76,6 +76,7 @@ export interface AppState {
   showTokenModal: boolean;
   showCreateModal: boolean;
   showCreateAgent: boolean;
+  showCreateService: boolean;
   notice: { kind: "ok" | "err"; text: string } | null;
   logMode: "activity" | "raw";
   logLevel: string;
@@ -130,6 +131,7 @@ export function createInitialState(): AppState {
     showTokenModal: false,
     showCreateModal: false,
     showCreateAgent: false,
+    showCreateService: false,
     notice: null,
     logMode: "activity",
     logLevel: "all",
@@ -203,4 +205,13 @@ export function sessionsForChannels(state: AppState, channelIds: string[]): Sess
 export function logsForKeywords(state: AppState, keywords: string[]): LogEntry[] {
   if (keywords.length === 0) return [];
   return state.logs.filter((l) => keywords.some((k) => l.message.includes(k)));
+}
+
+export function bindingLabel(state: AppState, svc: ManagedServiceState): string {
+  if (!svc.bound_mode || !svc.bound_target) return "未绑定";
+  if (svc.bound_mode === "native") {
+    const native = state.services.find((s) => s.id === svc.bound_target);
+    return native?.label ?? svc.bound_target;
+  }
+  return svc.bound_target;
 }

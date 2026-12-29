@@ -215,32 +215,59 @@ noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config
         probe.miyu.subos_installed = chk && chk->exit_code == 0;
     }
 
-    // 3. DeepSuki backend
-    probe.deepsuki.subos_exists = subos_exists(probe.deepsuki.subos_name);
-    probe.deepsuki.systemd_unit_exists =
-        std::filesystem::exists(expand_home_pv("~/.config/systemd/user/noema-qq-deepsuki.service"), ec);
+    // 3. OneBot / DeepSuki backends (multi-instance aware)
     for (const auto& svc : config.services) {
-        if (svc.id == "qq_deepsuki" || svc.backend_kind == "onebot_webui") {
-            probe.deepsuki.id = svc.id;
-            probe.deepsuki.service_registered = true;
-            probe.deepsuki.backend_url = svc.backend_url;
-            if (!svc.backend_env_file.empty()) {
-                probe.deepsuki.has_env_file = std::filesystem::exists(expand_home_pv(svc.backend_env_file), ec);
-            }
-            break;
+        if (svc.role != "channel" && svc.backend_kind != "onebot_webui") continue;
+        noema::model::SetupBackendProbe bp{
+            .id = svc.id,
+            .service_registered = true,
+            .subos_exists = !svc.subos_name.empty() && subos_exists(svc.subos_name),
+            .subos_name = svc.subos_name,
+            .systemd_unit_exists = !svc.unit.empty() &&
+                std::filesystem::exists(expand_home_pv("~/.config/systemd/user/" + svc.unit), ec),
+            .has_env_file = !svc.backend_env_file.empty() &&
+                std::filesystem::exists(expand_home_pv(svc.backend_env_file), ec),
+            .backend_url = svc.backend_url.empty() ? svc.admin_url : svc.backend_url,
+        };
+        if (bp.systemd_unit_exists) {
+            auto act = noema::process::run_capture({.executable = "systemctl", .args = {"--user", "is-active", svc.unit}});
+            bp.running = act && act->exit_code == 0 && trim_pv(act->stdout_text) == "active";
         }
+        if (!bp.backend_url.empty()) {
+            auto scheme = bp.backend_url.find("://");
+            auto rest = scheme == std::string::npos ? std::string_view{bp.backend_url} : std::string_view{bp.backend_url}.substr(scheme + 3);
+            auto slash = rest.find('/');
+            auto auth = slash == std::string_view::npos ? rest : rest.substr(0, slash);
+            auto colon = auth.rfind(':');
+            std::uint16_t port = 6099;
+            if (colon != std::string_view::npos) {
+                auto pstr = auth.substr(colon + 1);
+                std::uint16_t parsed_port = 0;
+                if (auto [ptr, pec] = std::from_chars(pstr.data(), pstr.data() + pstr.size(), parsed_port);
+                    pec == std::errc{} && parsed_port > 0) {
+                    port = parsed_port;
+                }
+            }
+            bp.webui_reachable = tcp_reachable("127.0.0.1", port);
+        }
+        probe.backends.push_back(std::move(bp));
     }
-    if (!probe.deepsuki.has_env_file) {
-        probe.deepsuki.has_env_file = std::filesystem::exists(expand_home_pv("~/.local/state/noema/subos/qq-deepsuki/env"), ec);
-    }
-    if (probe.deepsuki.backend_url.empty()) {
+
+    if (!probe.backends.empty()) {
+        probe.deepsuki = probe.backends.front();
+    } else {
+        probe.deepsuki.subos_exists = subos_exists(probe.deepsuki.subos_name);
+        probe.deepsuki.systemd_unit_exists =
+            std::filesystem::exists(expand_home_pv("~/.config/systemd/user/noema-qq-deepsuki.service"), ec);
+        probe.deepsuki.has_env_file =
+            std::filesystem::exists(expand_home_pv("~/.local/state/noema/subos/qq-deepsuki/env"), ec);
         probe.deepsuki.backend_url = "http://127.0.0.1:6099";
+        if (probe.deepsuki.systemd_unit_exists) {
+            auto act = noema::process::run_capture({.executable = "systemctl", .args = {"--user", "is-active", "noema-qq-deepsuki.service"}});
+            probe.deepsuki.running = act && act->exit_code == 0 && trim_pv(act->stdout_text) == "active";
+        }
+        probe.deepsuki.webui_reachable = tcp_reachable("127.0.0.1", 6099);
     }
-    if (probe.deepsuki.systemd_unit_exists) {
-        auto act = noema::process::run_capture({.executable = "systemctl", .args = {"--user", "is-active", "noema-qq-deepsuki.service"}});
-        probe.deepsuki.running = act && act->exit_code == 0 && trim_pv(act->stdout_text) == "active";
-    }
-    probe.deepsuki.webui_reachable = tcp_reachable("127.0.0.1", 6099);
 
     // 4. Local CLI/ACP agents
     struct Spec {
@@ -274,7 +301,8 @@ noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config
     if (has_miyu_svc && probe.miyu.im_installed) {
         probe.active_mode = "miyu";
         probe.active_agent = "miyu";
-        probe.ready = probe.miyu.im_running && probe.deepsuki.running;
+        bool any_backend_running = std::ranges::any_of(probe.backends, [](const auto& b) { return b.running; }) || probe.deepsuki.running;
+        probe.ready = probe.miyu.im_running && any_backend_running;
     } else if (!config.default_agent_id.empty()) {
         probe.active_mode = "acp";
         probe.active_agent = config.default_agent_id;

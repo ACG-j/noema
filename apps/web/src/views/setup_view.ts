@@ -43,14 +43,14 @@ export function renderSetupView(state: AppState): string {
             <label class="radio-opt ${state.setupMiyuMode === "host" ? "selected" : ""}">
               <input type="radio" name="miyu_mode" value="host" ${state.setupMiyuMode === "host" ? "checked" : ""} />
               <div>
-                <strong style="color:var(--text);font-size:0.86rem">本机</strong>
+                <strong style="color:var(--text);font-size:12.5px">本机</strong>
                 <div class="muted">${miyuHost ? "纳管现有" : "~/.local/bin"}</div>
               </div>
             </label>
             <label class="radio-opt ${state.setupMiyuMode === "subos" ? "selected" : ""}">
               <input type="radio" name="miyu_mode" value="subos" ${state.setupMiyuMode === "subos" ? "checked" : ""} />
               <div>
-                <strong style="color:var(--text);font-size:0.86rem">SubOS 隔离</strong>
+                <strong style="color:var(--text);font-size:12.5px">SubOS 隔离</strong>
                 <div class="muted">${miyuSubos ? "noema-miyu 已存在" : xlingsOk ? "新建 noema-miyu" : "需安装 xlings"}</div>
               </div>
             </label>
@@ -67,7 +67,10 @@ export function renderSetupView(state: AppState): string {
 
   return `
     <header class="page-head">
-      <h1>开箱配置</h1>
+      <div class="page-head-main">
+        <h1>开箱配置</h1>
+        <span class="tag quiet">默认组合</span>
+      </div>
       <button type="button" class="btn btn-ghost btn-sm" id="setup-reprobe">${ICONS.refresh}<span>重新检测</span></button>
     </header>
 
@@ -79,13 +82,16 @@ export function renderSetupView(state: AppState): string {
     ${miyuModeSection}
 
     <section class="section">
-      <div class="section-head"><h2>消息后端</h2></div>
+      <div class="section-head">
+        <h2>默认协议端</h2>
+        <button type="button" class="btn-link" id="setup-more-instances">多实例管理${ICONS.chevron}</button>
+      </div>
       <div class="opt selected" style="cursor:default">
         <div class="opt-top">
           <strong>QQ · DeepSuki</strong>
           <span class="muted">${dsReady ? (probe?.deepsuki.running ? "运行中" : "已部署") : dsXlings ? "xlings 已装" : "待安装"}</span>
         </div>
-        <div class="muted">${dsReady ? "noema-qq-deepsuki" : xlingsOk ? `xim:deepsuki-qqnt ${escapeHtml(probe?.xlings.deepsuki_version || "")}` : "未检测到 xlings"}</div>
+        <div class="muted">${dsReady ? escapeHtml(probe?.deepsuki.subos_name || "noema-qq-deepsuki") : xlingsOk ? `xim:deepsuki-qqnt ${escapeHtml(probe?.xlings.deepsuki_version || "")}` : "未检测到 xlings"}</div>
       </div>
     </section>
 
@@ -95,8 +101,8 @@ export function renderSetupView(state: AppState): string {
           <label class="check"><input type="checkbox" id="setup-deploy-missing" ${state.setupDeployMissing ? "checked" : ""} /> 缺失时自动安装</label>
           <label class="check"><input type="checkbox" id="setup-start-services" ${state.setupStartServices ? "checked" : ""} /> 完成后启动</label>
         </div>
-        <button type="button" class="btn" id="setup-apply-btn" ${state.setupBusy || job?.running ? "disabled" : ""}>
-          ${job?.running || state.setupBusy ? "配置中…" : "应用配置"}
+        <button type="button" class="btn btn-sm" id="setup-apply-btn" ${state.setupBusy || job?.running ? "disabled" : ""}>
+          ${job?.running || state.setupBusy ? "配置中…" : "应用默认配置"}
         </button>
       </div>
     </section>
@@ -122,35 +128,24 @@ export function bindSetupView(root: HTMLElement, state: AppState, cb: ViewCb, st
   root.querySelector<HTMLButtonElement>("#setup-reprobe")?.addEventListener("click", () => {
     void noemaApi
       .setupProbe()
-      .then((probe) => {
-        state.setupProbe = probe;
-        cb.onRerender();
-      })
+      .then((probe) => { state.setupProbe = probe; cb.onRerender(); })
       .catch((err) => cb.onError(errorMessage(err)));
   });
-
+  root.querySelector<HTMLButtonElement>("#setup-more-instances")?.addEventListener("click", () => {
+    navigate({ name: "services" });
+  });
   root.querySelectorAll<HTMLButtonElement>("[data-setup-agent]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.setupAgentChoice = btn.dataset.setupAgent || "miyu";
-      cb.onRerender();
-    });
+    btn.addEventListener("click", () => { state.setupAgentChoice = btn.dataset.setupAgent || "miyu"; cb.onRerender(); });
   });
-
   root.querySelectorAll<HTMLInputElement>('input[name="miyu_mode"]').forEach((el) => {
-    el.addEventListener("change", () => {
-      state.setupMiyuMode = el.value === "subos" ? "subos" : "host";
-      cb.onRerender();
-    });
+    el.addEventListener("change", () => { state.setupMiyuMode = el.value === "subos" ? "subos" : "host"; cb.onRerender(); });
   });
-
   root.querySelector<HTMLInputElement>("#setup-deploy-missing")?.addEventListener("change", (ev) => {
     state.setupDeployMissing = (ev.currentTarget as HTMLInputElement).checked;
   });
-
   root.querySelector<HTMLInputElement>("#setup-start-services")?.addEventListener("change", (ev) => {
     state.setupStartServices = (ev.currentTarget as HTMLInputElement).checked;
   });
-
   root.querySelector<HTMLButtonElement>("#setup-apply-btn")?.addEventListener("click", () => {
     state.setupBusy = true;
     cb.onRerender();
@@ -170,25 +165,13 @@ export function bindSetupView(root: HTMLElement, state: AppState, cb: ViewCb, st
         startPoll();
         cb.onRerender();
       })
-      .catch((err) => {
-        state.setupBusy = false;
-        cb.onRerender();
-        cb.onError(errorMessage(err));
-      });
+      .catch((err) => { state.setupBusy = false; cb.onRerender(); cb.onError(errorMessage(err)); });
   });
-
   root.querySelector<HTMLButtonElement>("#setup-open-next")?.addEventListener("click", () => {
     const next = state.setupJob?.next_route || "#/services";
-    if (next.startsWith("#/services/")) {
-      navigate({ name: "service", id: decodeURIComponent(next.slice("#/services/".length)) });
-    } else if (next === "#/agents") {
-      navigate({ name: "agents" });
-    } else {
-      navigate({ name: "services" });
-    }
+    if (next.startsWith("#/services/")) navigate({ name: "service", id: decodeURIComponent(next.slice("#/services/".length)) });
+    else if (next === "#/agents") navigate({ name: "agents" });
+    else navigate({ name: "services" });
   });
-
-  root.querySelector<HTMLButtonElement>("#setup-open-agents")?.addEventListener("click", () => {
-    navigate({ name: "agents" });
-  });
+  root.querySelector<HTMLButtonElement>("#setup-open-agents")?.addEventListener("click", () => navigate({ name: "agents" }));
 }

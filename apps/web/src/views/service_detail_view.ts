@@ -1,4 +1,4 @@
-import { noemaApi, type BackendContacts } from "../api";
+import { noemaApi, type BackendContacts, type ManagedServiceState } from "../api";
 import { navigate, type AppState } from "../store";
 import { errorMessage, escapeHtml, externalLinkBtn, ICONS } from "../ui";
 import type { ViewCb } from "./sessions_view";
@@ -44,13 +44,72 @@ function renderContactRows(
   return { html, fCount: friends.length, gCount: groups.length };
 }
 
+function renderBindingSection(state: AppState, svc: ManagedServiceState): string {
+  const currentVal = svc.bound_mode && svc.bound_target ? `${svc.bound_mode}:${svc.bound_target}` : "none";
+  const nativeOpts = state.services
+    .filter((s) => s.role === "native_agent")
+    .map((s) => {
+      const v = `native:${s.id}`;
+      return `<option value="${escapeHtml(v)}" ${currentVal === v ? "selected" : ""}>原生直连 · ${escapeHtml(s.label)}</option>`;
+    });
+  const agentOpts = state.agents.map((a) => {
+    const v = `channel:${a.id}`;
+    return `<option value="${escapeHtml(v)}" ${currentVal === v ? "selected" : ""}>桥接 · ${escapeHtml(a.id)}</option>`;
+  });
+  const linkedCh = svc.bound_channel_id ? state.channels.find((c) => c.id === svc.bound_channel_id) : undefined;
+  const isNative = svc.bound_mode === "native";
+  const isChannel = svc.bound_mode === "channel";
+
+  return `
+    <section class="section">
+      <div class="section-head">
+        <h2>助手绑定</h2>
+        ${svc.has_config_file ? `<span class="muted">变更写入 config.json</span>` : ""}
+      </div>
+      <form id="sd-binding-form" class="panel form-stack">
+        <div class="binding-bar">
+          <label>
+            <span>目标助手</span>
+            <select name="binding" id="sd-bind-select">
+              <option value="none" ${currentVal === "none" ? "selected" : ""}>未绑定</option>
+              ${nativeOpts.join("")}
+              ${agentOpts.join("")}
+            </select>
+          </label>
+          <label id="sd-bind-port-wrap" style="${isChannel ? "display:none" : ""}">
+            <span>反向 WS 端口</span>
+            <input name="reverse_ws_port" type="number" min="1" max="65535" value="8301" />
+          </label>
+          <label id="sd-bind-ep-wrap" style="${isChannel ? "" : "display:none"}">
+            <span>OneBot WS 地址</span>
+            <input name="endpoint" value="${escapeHtml(linkedCh?.endpoint ?? "")}" placeholder="ws://127.0.0.1:5702" />
+          </label>
+          <div class="actions">
+            <button type="submit" class="btn btn-sm">保存绑定</button>
+          </div>
+        </div>
+        ${svc.running && svc.kind === "systemd_user" ? `
+          <div class="checks">
+            <label class="check"><input type="checkbox" name="restart" /> 保存后重启实例</label>
+            ${isNative ? `<span class="muted">当前直连 ${escapeHtml(svc.bound_target)}</span>` : ""}
+            ${isChannel && linkedCh ? `<button type="button" class="btn-link" id="sd-open-ch">配置群聊规则${ICONS.chevron}</button>` : ""}
+          </div>` : ""}
+      </form>
+    </section>`;
+}
+
 export function renderServiceDetailView(state: AppState, serviceId: string): string {
   const svc = state.services.find((s) => s.id === serviceId);
   if (!svc) {
     return `
-      <div class="back-row"><button type="button" class="btn-link" id="sd-back">${ICONS.back}<span>服务与环境</span></button></div>
-      <header class="page-head"><h1>${escapeHtml(serviceId)}</h1></header>
-      <div class="empty">未找到服务</div>`;
+      <header class="page-head">
+        <div class="page-head-main">
+          <button type="button" class="back-crumb" id="sd-back">${ICONS.back}<span>服务与环境</span></button>
+          <span class="crumb-sep">/</span>
+          <h1>${escapeHtml(serviceId)}</h1>
+        </div>
+      </header>
+      <section class="section"><div class="panel"><span class="muted">未找到服务</span></div></section>`;
   }
 
   const busy = state.serviceBusyId === svc.id;
@@ -92,48 +151,52 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
         </div>
       </section>
 
-      ${state.backendError ? `<div class="notice-bar err">${escapeHtml(state.backendError)}</div>` : ""}
+      ${state.backendError ? `<section class="section"><div class="notice-bar err" style="margin:0">${escapeHtml(state.backendError)}</div></section>` : ""}
+
+      ${renderBindingSection(state, svc)}
 
       <section class="section">
-        <div class="section-head">
-          <h2>登录</h2>
-          <div class="actions">
-            <button type="button" class="btn btn-sm" id="sd-qr-btn">获取二维码</button>
-            ${qqOnline ? `<button type="button" class="btn btn-danger btn-sm" id="sd-logout-btn">退出登录</button>` : ""}
+        <div class="detail-grid">
+          <div class="panel">
+            <div class="section-head">
+              <h2>登录</h2>
+              <div class="actions">
+                <button type="button" class="btn btn-sm" id="sd-qr-btn">获取二维码</button>
+                <button type="button" class="btn btn-danger btn-sm" id="sd-logout-btn">退出</button>
+              </div>
+            </div>
+            ${qrUrl ? `<div class="qr-box"><img src="${qrUrl}" alt="QR" /></div>` : `<div class="muted">${qqOnline ? `当前在线：${escapeHtml(accountName || String(accountId))}` : "未登录"}</div>`}
+          </div>
+          <div class="panel">
+            <div class="section-head">
+              <h2>后端日志</h2>
+              <button type="button" class="btn btn-ghost btn-sm" id="sd-logs-btn">读取</button>
+            </div>
+            <pre class="log-pre">${escapeHtml(logsText || "暂无")}</pre>
           </div>
         </div>
-        ${qrUrl ? `<div class="qr-box"><img src="${escapeHtml(qrUrl)}" alt="QQ 登录二维码" /></div>` : `<div class="muted">${qqOnline ? "已在线" : "未登录"}</div>`}
       </section>
 
       <section class="section">
-        <div class="section-head" style="margin-bottom:0">
+        <div class="toolbar">
           <div class="subtabs" style="margin-bottom:0;border-bottom:0">
             <button type="button" class="subtab ${state.backendContactTab === "friends" ? "active" : ""}" data-sd-tab="friends">好友 <span id="sd-friends-count">${list.fCount}</span></button>
             <button type="button" class="subtab ${state.backendContactTab === "groups" ? "active" : ""}" data-sd-tab="groups">群聊 <span id="sd-groups-count">${list.gCount}</span></button>
           </div>
-          <input id="sd-contact-query" type="search" class="inline-search" value="${escapeHtml(state.backendContactQuery)}" placeholder="搜索..." />
+          <input type="search" id="sd-contact-query" class="inline-search" placeholder="筛选" value="${escapeHtml(state.backendContactQuery)}" />
         </div>
-        <div id="sd-contact-list" class="flat-list">${list.html}</div>
-      </section>
-
-      <section class="section">
-        <div class="section-head">
-          <h2>日志</h2>
-          <button type="button" class="btn btn-ghost btn-sm" id="sd-logs-btn">${ICONS.refresh}<span>读取</span></button>
-        </div>
-        ${logsText ? `<pre class="log-pre">${escapeHtml(logsText)}</pre>` : `<div class="muted">暂无</div>`}
+        <div class="flat-list" id="sd-contact-list">${list.html}</div>
       </section>`
-    : `<section class="section"><div class="muted">无可用管理接口</div></section>`;
+    : renderBindingSection(state, svc);
 
   return `
-    <div class="back-row"><button type="button" class="btn-link" id="sd-back">${ICONS.back}<span>服务与环境</span></button></div>
     <header class="page-head">
       <div class="page-head-main">
-        <div class="agent-title">
-          <i class="dot ${svc.running ? "ok" : "off"}"></i>
-          <h1>${escapeHtml(svc.label)}</h1>
-          ${svc.subos_name ? `<span class="tag">${escapeHtml(svc.subos_name)}</span>` : ""}
-        </div>
+        <button type="button" class="back-crumb" id="sd-back">${ICONS.back}<span>服务与环境</span></button>
+        <span class="crumb-sep">/</span>
+        <i class="dot ${svc.running ? "ok" : "off"}"></i>
+        <h1 class="ellipsis">${escapeHtml(svc.label)}</h1>
+        ${svc.subos_name ? `<span class="tag quiet">${escapeHtml(svc.subos_name)}</span>` : ""}
       </div>
       <div class="actions">
         <button type="button" class="btn btn-ghost btn-sm" id="sd-refresh">${ICONS.refresh}<span>刷新</span></button>
@@ -144,6 +207,11 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
       </div>
     </header>
     ${backendSection}
+    <section class="section">
+      <div style="display:flex;justify-content:flex-end">
+        <button type="button" class="btn btn-danger btn-sm" id="sd-delete-btn">移除登记</button>
+      </div>
+    </section>
   `;
 }
 
@@ -159,6 +227,43 @@ export function bindServiceDetailView(
     reloadBackend(true);
     void cb.onMutated("");
   });
+  root.querySelector<HTMLButtonElement>("#sd-open-ch")?.addEventListener("click", () => {
+    const svc = state.services.find((s) => s.id === serviceId);
+    if (svc?.bound_channel_id) navigate({ name: "channel", id: svc.bound_channel_id });
+  });
+
+  const bindSel = root.querySelector<HTMLSelectElement>("#sd-bind-select");
+  bindSel?.addEventListener("change", () => {
+    const isCh = bindSel.value.startsWith("channel:");
+    const isNat = bindSel.value.startsWith("native:");
+    const pw = root.querySelector<HTMLElement>("#sd-bind-port-wrap");
+    const ew = root.querySelector<HTMLElement>("#sd-bind-ep-wrap");
+    if (pw) pw.style.display = isNat ? "" : "none";
+    if (ew) ew.style.display = isCh ? "" : "none";
+  });
+
+  root.querySelector<HTMLFormElement>("#sd-binding-form")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.currentTarget as HTMLFormElement);
+    const val = String(fd.get("binding") ?? "none");
+    let mode: "native" | "channel" | "none" = "none";
+    let target = "";
+    if (val.startsWith("native:")) { mode = "native"; target = val.slice(7); }
+    else if (val.startsWith("channel:")) { mode = "channel"; target = val.slice(8); }
+    void noemaApi
+      .setServiceBinding(serviceId, {
+        mode,
+        target,
+        reverse_ws_port: Number(fd.get("reverse_ws_port") ?? 8301) || 8301,
+        endpoint: String(fd.get("endpoint") ?? "").trim(),
+        restart: fd.get("restart") === "on",
+      })
+      .then((res) => {
+        const suffix = res.restarted ? "（已重启生效）" : res.restart_required ? "（重启实例后生效）" : "";
+        return cb.onMutated(`${res.detail}${suffix}`);
+      })
+      .catch((err) => cb.onError(errorMessage(err)));
+  });
 
   root.querySelectorAll<HTMLButtonElement>("[data-sd-act]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -172,11 +277,7 @@ export function bindServiceDetailView(
           reloadBackend(true);
           return cb.onMutated(`${serviceId} 已${action === "start" ? "启动" : action === "stop" ? "停止" : "重启"}`);
         })
-        .catch((err) => {
-          state.serviceBusyId = null;
-          cb.onRerender();
-          cb.onError(errorMessage(err));
-        });
+        .catch((err) => { state.serviceBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
     });
   });
 
@@ -199,10 +300,7 @@ export function bindServiceDetailView(
     if (!window.confirm("确定退出当前 QQ 账号？")) return;
     void noemaApi
       .backendLogout(serviceId)
-      .then(() => {
-        reloadBackend(true);
-        return cb.onMutated("已退出登录");
-      })
+      .then(() => { reloadBackend(true); return cb.onMutated("已退出登录"); })
       .catch((err) => cb.onError(errorMessage(err)));
   });
 
@@ -232,6 +330,17 @@ export function bindServiceDetailView(
         state.backendForService = serviceId;
         state.backendLogsText = typeof res === "string" ? res : JSON.stringify(res, null, 2);
         cb.onRerender();
+      })
+      .catch((err) => cb.onError(errorMessage(err)));
+  });
+
+  root.querySelector<HTMLButtonElement>("#sd-delete-btn")?.addEventListener("click", () => {
+    if (!window.confirm(`仅从 Noema 移除「${serviceId}」登记（不会删除本地数据目录和 systemd 单元），继续吗？`)) return;
+    void noemaApi
+      .deleteService(serviceId)
+      .then(() => {
+        navigate({ name: "services" });
+        return cb.onMutated(`已移除 ${serviceId} 登记`);
       })
       .catch((err) => cb.onError(errorMessage(err)));
   });

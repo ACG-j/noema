@@ -25,10 +25,11 @@ export function renderSettingsView(state: AppState): string {
 
   return `
     <header class="page-head">
-      <h1>设置</h1>
+      <div class="page-head-main"><h1>设置</h1></div>
     </header>
 
-    <form id="settings-form" class="section form-stack">
+    <section class="section">
+    <form id="settings-form" class="panel form-stack">
       <div class="fields-2">
         <label class="span-2">
           <span>默认桥接助手</span>
@@ -55,6 +56,7 @@ export function renderSettingsView(state: AppState): string {
         <button type="submit" class="btn btn-sm">保存</button>
       </div>
     </form>
+    </section>
 
     ${externalLinks.length ? `
       <section class="section">

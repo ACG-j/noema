@@ -194,7 +194,12 @@ noema::model::ManagedServiceState probe_service(const noema::model::ManagedServi
         .subos_name = cfg.subos_name,
         .admin_url = cfg.admin_url,
         .backend_kind = cfg.backend_kind,
+        .backend_url = cfg.backend_url,
         .has_backend = !cfg.backend_kind.empty() && !cfg.backend_url.empty(),
+        .bound_mode = cfg.bound_mode,
+        .bound_target = cfg.bound_target,
+        .bound_channel_id = cfg.bound_channel_id,
+        .has_config_file = !cfg.backend_config_file.empty(),
         .note = cfg.note,
     };
 
@@ -349,8 +354,22 @@ noema::model::ServiceLogsResponse read_service_logs(
 
 }  // namespace
 
+namespace detail {
+
+std::expected<void, std::string> run_service_action_impl(
+    const noema::model::ManagedServiceConfig& cfg,
+    std::string_view action) {
+    return run_service_action(cfg, action);
+}
+
+}  // namespace detail
+
 HttpResponseData ControlServer::handle_services(const HttpRequestData& request, const RouteMatch& match) {
     const auto& segs = match.segments;  // ["api", "v1", "services", ...]
+    if (segs.size() == 3 && request.method == "POST") {
+        return handle_create_service(request);
+    }
+
     std::vector<noema::model::ManagedServiceConfig> services_copy;
     {
         std::scoped_lock lock{mutex_};
@@ -376,10 +395,16 @@ HttpResponseData ControlServer::handle_services(const HttpRequestData& request, 
     }
 
     if (segs.size() == 4) {
+        if (request.method == "DELETE") return handle_delete_service(id);
         if (request.method != "GET") return svc_error(405, "method_not_allowed");
         auto encoded = noema::model::to_json(probe_service(*it));
         if (!encoded) return svc_error(500, "serialize_failed");
         return svc_json(200, std::move(*encoded));
+    }
+
+    if (segs.size() == 5 && segs[4] == "binding") {
+        if (request.method != "PUT" && request.method != "POST") return svc_error(405, "method_not_allowed");
+        return handle_service_binding(id, request);
     }
 
     if (segs.size() >= 6 && segs[4] == "backend") {

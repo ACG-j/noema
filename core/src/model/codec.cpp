@@ -192,6 +192,18 @@ std::expected<std::string, std::string> to_json(const std::vector<ManagedService
     return encode_pretty(states);
 }
 
+std::expected<CreateServiceRequest, std::string> parse_create_service_json(std::string_view json_text) {
+    return decode_json<CreateServiceRequest>(json_text);
+}
+
+std::expected<ServiceBindingRequest, std::string> parse_service_binding_json(std::string_view json_text) {
+    return decode_json<ServiceBindingRequest>(json_text);
+}
+
+std::expected<std::string, std::string> to_json(const ServiceBindingResponse& resp) {
+    return encode_pretty(resp);
+}
+
 std::expected<std::string, std::string> to_json(const ServiceLogsResponse& logs) {
     return encode_pretty(logs);
 }

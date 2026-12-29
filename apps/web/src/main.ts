@@ -34,7 +34,7 @@ function setNotice(kind: "ok" | "err", text: string): void {
 }
 
 function canLiveRerender(): boolean {
-  if (state.showTokenModal || state.showCreateModal || state.showCreateAgent) return false;
+  if (state.showTokenModal || state.showCreateModal || state.showCreateAgent || state.showCreateService) return false;
   if (state.route.name === "channel" || state.route.name === "settings" || state.route.name === "setup" || state.route.name === "service") return false;
   if (state.route.name === "agent" && state.route.sub !== "activity") return false;
   if (state.route.name === "logs" && state.logPaused) return false;

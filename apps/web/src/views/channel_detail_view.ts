@@ -38,25 +38,22 @@ export function renderChannelDetailView(state: AppState, channelId: string): str
   const logs = logsForKeywords(state, [ch.id]).slice(-30).reverse();
 
   return `
-    <div class="back-row">
-      <button type="button" class="btn-link" id="ch-back">← 返回首页</button>
-    </div>
-
     <header class="page-head">
-      <div>
-        <div class="agent-title">
-          <h1>${escapeHtml(ch.id)}</h1>
-          <span class="tag"><i class="dot ${dot.cls}"></i> ${dot.text}</span>
-        </div>
-        <p class="muted">${escapeHtml(drv?.label ?? ch.driver)}</p>
+      <div class="page-head-main">
+        <button type="button" class="back-crumb" id="ch-back">← 首页</button>
+        <span class="crumb-sep">/</span>
+        <i class="dot ${dot.cls}"></i>
+        <h1>${escapeHtml(ch.id)}</h1>
+        <span class="tag quiet">${escapeHtml(drv?.label ?? ch.driver)}</span>
       </div>
       <div class="actions">
-        ${externalLinkBtn(ch.admin_url, "原厂面板")}
+        ${externalLinkBtn(ch.admin_url, "面板")}
         <button type="button" class="btn btn-ghost btn-sm" id="ch-toggle-btn" data-enabled="${ch.enabled ? "1" : "0"}">${ch.enabled ? "停用" : "启用"}</button>
         <button type="button" class="btn btn-danger btn-sm" id="ch-delete-btn">删除</button>
       </div>
     </header>
 
+    <section class="section">
     <div class="detail-grid">
       <form id="ch-edit-form" class="card form-stack">
         <h2>基本设置</h2>
@@ -121,6 +118,7 @@ export function renderChannelDetailView(state: AppState, channelId: string): str
         </section>
       </div>
     </div>
+    </section>
   `;
 }
 

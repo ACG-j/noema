@@ -1,39 +1,42 @@
 import { noemaApi, type ManagedServiceState } from "../api";
-import { navigate, type AppState } from "../store";
+import { bindingLabel, navigate, type AppState } from "../store";
 import { errorMessage, escapeHtml, externalLinkBtn, ICONS } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
-function roleLabel(role: string): string {
-  if (role === "channel") return "协议端";
-  if (role === "native_agent") return "原生助手";
-  if (role === "agent") return "Agent";
-  if (role === "sandbox") return "沙箱";
-  return "";
+function renderBindingOptions(state: AppState): string {
+  const nativeOpts = state.services
+    .filter((s) => s.role === "native_agent")
+    .map((s) => `<option value="native:${escapeHtml(s.id)}">原生 · ${escapeHtml(s.label)}</option>`);
+  const agentOpts = state.agents.map(
+    (a) => `<option value="channel:${escapeHtml(a.id)}">桥接 · ${escapeHtml(a.id)}</option>`
+  );
+  return [`<option value="none">暂不绑定</option>`, ...nativeOpts, ...agentOpts].join("");
 }
 
-function renderServiceRow(svc: ManagedServiceState, busyId: string | null): string {
+function renderServiceRow(state: AppState, svc: ManagedServiceState, busyId: string | null): string {
   const busy = busyId === svc.id;
   const dotCls = svc.error ? "err" : svc.running ? "ok" : "off";
   const sub = svc.peer_connected
     ? `${svc.peer_impl || "已连接"}${svc.peer_version ? ` ${svc.peer_version}` : ""}${svc.peer_id ? ` · ${svc.peer_id}` : ""}`
-    : svc.subos_name || svc.unit || "";
-  const role = roleLabel(svc.role);
+    : svc.subos_name || svc.unit || svc.id;
+  const isBackend = svc.role === "channel" || svc.has_backend;
+  const bindText = isBackend ? bindingLabel(state, svc) : "";
 
   return `
     <div class="flat-row">
       <div class="row-lead">
         <i class="dot ${dotCls}"></i>
-        <div class="row-text">
+        <div class="row-text col">
           <div class="row-title">
             <span class="ellipsis">${escapeHtml(svc.label)}</span>
-            ${role ? `<span class="tag">${role}</span>` : ""}
+            ${isBackend ? `<span class="${svc.bound_mode ? "tag accent" : "tag quiet"}">→ ${escapeHtml(bindText)}</span>` : ""}
           </div>
-          ${svc.error ? `<div class="row-sub" style="color:var(--err)">${escapeHtml(svc.error)}</div>` : sub ? `<div class="row-sub">${escapeHtml(sub)}</div>` : ""}
+          <span class="row-sub ellipsis" ${svc.error ? `style="color:var(--err)"` : ""}>${escapeHtml(svc.error || sub)}</span>
         </div>
       </div>
       <div class="actions">
-        ${svc.has_backend ? `<button type="button" class="btn btn-sm" data-svc-open="${escapeHtml(svc.id)}">管理</button>` : ""}
-        ${!svc.running && svc.can_start ? `<button type="button" class="btn btn-sm" data-svc-action="start" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? "…" : "启动"}</button>` : ""}
+        ${svc.has_backend ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-open="${escapeHtml(svc.id)}">管理</button>` : ""}
+        ${!svc.running && svc.can_start ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="start" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? "…" : "启动"}</button>` : ""}
         ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="restart" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? "…" : "重启"}</button>` : ""}
         ${svc.running && svc.can_stop ? `<button type="button" class="btn btn-danger btn-sm" data-svc-action="stop" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>停止</button>` : ""}
         <button type="button" class="btn btn-ghost btn-sm" data-svc-logs="${escapeHtml(svc.id)}" data-svc-label="${escapeHtml(svc.label)}">日志</button>
@@ -43,6 +46,50 @@ function renderServiceRow(svc: ManagedServiceState, busyId: string | null): stri
 }
 
 export function renderServicesView(state: AppState): string {
+  const backendSvcs = state.services.filter((s) => s.role === "channel" || s.has_backend);
+  const otherSvcs = state.services.filter((s) => s.role !== "channel" && !s.has_backend);
+
+  const createPanel = state.showCreateService
+    ? `
+      <section class="section">
+        <form id="svc-create-form" class="panel form-stack">
+          <div class="section-head" style="margin-bottom:0">
+            <h2>添加 OneBot 实例</h2>
+            <button type="button" class="btn-link" id="svc-create-cancel">取消</button>
+          </div>
+          <div class="fields-2">
+            <label><span>ID</span><input name="id" required placeholder="qq_alt" pattern="[A-Za-z0-9][A-Za-z0-9_-]*" /></label>
+            <label><span>名称</span><input name="label" placeholder="QQ 小号" /></label>
+            <label>
+              <span>方式</span>
+              <select name="mode" id="svc-create-mode">
+                <option value="deploy">新建隔离 SubOS（复用本机 DeepSuki）</option>
+                <option value="attach">纳管已有 WebUI 地址</option>
+              </select>
+            </label>
+            <label>
+              <span>初始绑定</span>
+              <select name="bind">${renderBindingOptions(state)}</select>
+            </label>
+          </div>
+          <div class="fields-2" id="svc-deploy-fields">
+            <label><span>WebUI 端口（0 自动）</span><input name="webui_port" type="number" min="0" max="65535" value="0" /></label>
+            <label><span>反向 WS 端口（原生模式）</span><input name="bind_port" type="number" min="0" max="65535" value="8301" /></label>
+          </div>
+          <div class="fields-2" id="svc-attach-fields" style="display:none">
+            <label><span>WebUI 地址</span><input name="backend_url" placeholder="http://127.0.0.1:6100" /></label>
+            <label><span>OneBot WS 地址</span><input name="endpoint_url" placeholder="ws://127.0.0.1:5702" /></label>
+            <label><span>env 文件路径（可选）</span><input name="backend_env_file" placeholder="~/.local/state/noema/subos/qq_alt/env" /></label>
+            <label><span>config.json 路径（可选）</span><input name="backend_config_file" placeholder=".../qqnt/data/config.json" /></label>
+          </div>
+          <div class="form-foot">
+            <label class="check" style="margin-right:auto"><input type="checkbox" name="start_now" /> 创建后启动</label>
+            <button type="submit" class="btn btn-sm">创建</button>
+          </div>
+        </form>
+      </section>`
+    : "";
+
   const runningSubos = new Map(state.subosSessions.map((s) => [s.instance, s]));
   const subosRows = state.subosEntries
     .map((entry) => {
@@ -54,15 +101,13 @@ export function renderServicesView(state: AppState): string {
           <div class="row-lead">
             <i class="dot ${sess ? "ok" : "off"}"></i>
             <div class="row-text">
-              <div class="row-title">
-                <span class="ellipsis">${escapeHtml(entry.name)}</span>
-                ${linked ? `<span class="tag">${escapeHtml(linked.label)}</span>` : ""}
-              </div>
-              <div class="row-sub tnum">${sess ? `${escapeHtml(sess.backend)} · PID ${sess.sandbox_pid}` : `${entry.packages} 包 / ${entry.commands} 命令`}</div>
+              <span class="row-title ellipsis">${escapeHtml(entry.name)}</span>
+              ${linked ? `<span class="tag quiet">${escapeHtml(linked.label)}</span>` : ""}
+              <span class="row-sub tnum">${sess ? `${escapeHtml(sess.backend)} · PID ${sess.sandbox_pid}` : `${entry.packages} 包 / ${entry.commands} 命令`}</span>
             </div>
           </div>
           <div class="actions">
-            <button type="button" class="btn btn-ghost btn-sm" data-subos-logs="${escapeHtml(entry.name)}">审计日志</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-subos-logs="${escapeHtml(entry.name)}">审计</button>
             ${sess ? `<button type="button" class="btn btn-danger btn-sm" data-subos-stop="${escapeHtml(entry.name)}" ${busy ? "disabled" : ""}>${busy ? "…" : "停止"}</button>` : ""}
           </div>
         </div>`;
@@ -71,32 +116,39 @@ export function renderServicesView(state: AppState): string {
 
   return `
     <header class="page-head">
-      <h1>服务与环境</h1>
-      <button type="button" class="btn btn-ghost btn-sm" id="services-refresh">${ICONS.refresh}<span>刷新</span></button>
+      <div class="page-head-main"><h1>服务与环境</h1></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="services-refresh">${ICONS.refresh}<span>刷新</span></button>
+        <button type="button" class="btn btn-sm" id="services-add-btn">${state.showCreateService ? "收起" : "添加实例"}</button>
+      </div>
     </header>
 
-    <section class="section">
-      <div class="section-head">
-        <div class="section-title">
-          <h2>托管服务</h2>
-          <span>${state.services.filter((s) => s.running).length}/${state.services.length}</span>
-        </div>
-      </div>
-      ${state.services.length
-        ? `<div class="flat-list">${state.services.map((s) => renderServiceRow(s, state.serviceBusyId)).join("")}</div>`
-        : `<div class="empty">无</div>`}
-    </section>
+    ${createPanel}
 
     <section class="section">
       <div class="section-head">
-        <div class="section-title">
-          <h2>SubOS</h2>
-          <span>${state.subosSessions.length} 运行中</span>
-        </div>
+        <div class="section-title"><h2>协议端实例</h2><span>${backendSvcs.filter((s) => s.running).length}/${backendSvcs.length}</span></div>
+      </div>
+      ${backendSvcs.length
+        ? `<div class="flat-list">${backendSvcs.map((s) => renderServiceRow(state, s, state.serviceBusyId)).join("")}</div>`
+        : `<div class="panel"><span class="muted">无</span></div>`}
+    </section>
+
+    ${otherSvcs.length ? `
+    <section class="section">
+      <div class="section-head">
+        <div class="section-title"><h2>原生助手与服务</h2><span>${otherSvcs.filter((s) => s.running).length}/${otherSvcs.length}</span></div>
+      </div>
+      <div class="flat-list">${otherSvcs.map((s) => renderServiceRow(state, s, state.serviceBusyId)).join("")}</div>
+    </section>` : ""}
+
+    <section class="section">
+      <div class="section-head">
+        <div class="section-title"><h2>SubOS</h2><span>${state.subosSessions.length} 运行中</span></div>
       </div>
       ${state.subosEntries.length
         ? `<div class="flat-list">${subosRows}</div>`
-        : `<div class="empty">未检测到 xlings</div>`}
+        : `<div class="panel"><span class="muted">未检测到 xlings</span></div>`}
     </section>
 
     ${state.serviceLogTitle ? `
@@ -123,11 +175,57 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb)
   root.querySelector<HTMLButtonElement>("#services-refresh")?.addEventListener("click", () => {
     void cb.onMutated("已刷新");
   });
+  root.querySelector<HTMLButtonElement>("#services-add-btn")?.addEventListener("click", () => {
+    state.showCreateService = !state.showCreateService;
+    cb.onRerender();
+  });
+  root.querySelector<HTMLButtonElement>("#svc-create-cancel")?.addEventListener("click", () => {
+    state.showCreateService = false;
+    cb.onRerender();
+  });
+  const modeSel = root.querySelector<HTMLSelectElement>("#svc-create-mode");
+  modeSel?.addEventListener("change", () => {
+    const deploy = modeSel.value === "deploy";
+    const df = root.querySelector<HTMLElement>("#svc-deploy-fields");
+    const af = root.querySelector<HTMLElement>("#svc-attach-fields");
+    if (df) df.style.display = deploy ? "" : "none";
+    if (af) af.style.display = deploy ? "none" : "";
+  });
+  root.querySelector<HTMLFormElement>("#svc-create-form")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.currentTarget as HTMLFormElement);
+    const id = String(fd.get("id") ?? "").trim();
+    const bindRaw = String(fd.get("bind") ?? "none");
+    let bind_mode: "native" | "channel" | "" = "";
+    let bind_target = "";
+    if (bindRaw.startsWith("native:")) { bind_mode = "native"; bind_target = bindRaw.slice(7); }
+    else if (bindRaw.startsWith("channel:")) { bind_mode = "channel"; bind_target = bindRaw.slice(8); }
+    const mode = String(fd.get("mode") ?? "deploy") as "deploy" | "attach";
+    void noemaApi
+      .createService({
+        id,
+        label: String(fd.get("label") ?? "").trim() || id,
+        mode,
+        webui_port: Number(fd.get("webui_port") ?? 0) || 0,
+        bind_port: Number(fd.get("bind_port") ?? 8301) || 8301,
+        backend_url: String(fd.get("backend_url") ?? "").trim(),
+        endpoint_url: String(fd.get("endpoint_url") ?? "").trim(),
+        backend_env_file: String(fd.get("backend_env_file") ?? "").trim(),
+        backend_config_file: String(fd.get("backend_config_file") ?? "").trim(),
+        bind_mode,
+        bind_target,
+        start_now: fd.get("start_now") === "on",
+      })
+      .then(() => {
+        state.showCreateService = false;
+        return cb.onMutated(`已创建实例 ${id}`);
+      })
+      .catch((err) => cb.onError(errorMessage(err)));
+  });
 
   root.querySelectorAll<HTMLButtonElement>("[data-svc-open]").forEach((btn) => {
     btn.addEventListener("click", () => navigate({ name: "service", id: btn.dataset.svcOpen! }));
   });
-
   root.querySelectorAll<HTMLButtonElement>("[data-svc-action]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.svcId!;
@@ -137,26 +235,17 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb)
       cb.onRerender();
       void noemaApi
         .serviceAction(id, action)
-        .then(() => {
-          state.serviceBusyId = null;
-          return cb.onMutated(`${id} 已${label}`);
-        })
-        .catch((err) => {
-          state.serviceBusyId = null;
-          cb.onRerender();
-          cb.onError(errorMessage(err));
-        });
+        .then(() => { state.serviceBusyId = null; return cb.onMutated(`${id} 已${label}`); })
+        .catch((err) => { state.serviceBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
     });
   });
-
   root.querySelectorAll<HTMLButtonElement>("[data-svc-logs]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.svcLogs!;
-      const label = btn.dataset.svcLabel ?? id;
       void noemaApi
         .serviceLogs(id, 100)
         .then((res) => {
-          state.serviceLogTitle = `${label} 日志`;
+          state.serviceLogTitle = `${btn.dataset.svcLabel ?? id} 日志`;
           state.serviceLogSource = res.source;
           state.serviceLogContent = res.content;
           cb.onRerender();
@@ -165,7 +254,6 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb)
         .catch((err) => cb.onError(errorMessage(err)));
     });
   });
-
   root.querySelectorAll<HTMLButtonElement>("[data-subos-stop]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const name = btn.dataset.subosStop!;
@@ -173,18 +261,10 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb)
       cb.onRerender();
       void noemaApi
         .subosStop(name)
-        .then(() => {
-          state.serviceBusyId = null;
-          return cb.onMutated(`已停止 ${name}`);
-        })
-        .catch((err) => {
-          state.serviceBusyId = null;
-          cb.onRerender();
-          cb.onError(errorMessage(err));
-        });
+        .then(() => { state.serviceBusyId = null; return cb.onMutated(`已停止 ${name}`); })
+        .catch((err) => { state.serviceBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
     });
   });
-
   root.querySelectorAll<HTMLButtonElement>("[data-subos-logs]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const name = btn.dataset.subosLogs!;
@@ -200,7 +280,6 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb)
         .catch((err) => cb.onError(errorMessage(err)));
     });
   });
-
   root.querySelector<HTMLButtonElement>("#svc-log-close")?.addEventListener("click", () => {
     state.serviceLogTitle = "";
     state.serviceLogSource = "";

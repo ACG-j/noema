@@ -318,3 +318,96 @@ UTest setup_and_backend_guard{
         expect(eq(bad_mode.status, 400u));
         expect(bad_mode.body.contains("invalid_miyu_mode"));
     }};
+
+UTest service_multi_instance_and_binding{
+    "Multi-instance OneBot backends support attach, independent native/channel binding, and unregister",
+    tag{"server"},
+    [] {
+        auto tmp = std::filesystem::temp_directory_path() / "noema-multi-inst-test";
+        std::filesystem::remove_all(tmp);
+        std::filesystem::create_directories(tmp);
+        auto cfg_path = tmp / "config.json";
+        {
+            std::ofstream ofs(cfg_path, std::ios::binary);
+            ofs << R"({"onebot":{"endpoints":[{"name":"main","type":"http_ws","host":"0.0.0.0","port":5700,"access_token":"tok123"},{"name":"miyu","type":"reverse_ws","enabled":false,"url":"ws://127.0.0.1:8301/ws","access_token":"tok123"}]}})";
+        }
+
+        noema::model::AppConfig cfg{
+            .agents = {
+                {.id = "dsh", .kind = "acp", .command = "dsh", .args = {"--profile", "acp"}, .enabled = true},
+            },
+            .services = {
+                {.id = "native_mock", .label = "Native Mock", .role = "native_agent", .kind = "command"},
+            },
+        };
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+
+        auto created = srv.handle_http_request({
+            .method = "POST",
+            .target = "/api/v1/services",
+            .body = std::string{R"({"id":"qq_alt","label":"QQ 小号","mode":"attach","backend_url":"http://127.0.0.1:6100","backend_config_file":")"} +
+                    cfg_path.string() + R"("})",
+        });
+        expect(eq(created.status, 201u));
+        expect(created.body.contains("qq_alt"));
+
+        auto dup = srv.handle_http_request({
+            .method = "POST",
+            .target = "/api/v1/services",
+            .body = R"({"id":"qq_alt","mode":"attach","backend_url":"http://127.0.0.1:6100"})",
+        });
+        expect(eq(dup.status, 409u));
+
+        // Bind to native_mock (enables reverse_ws in temp config.json and preserves access_token)
+        auto bind_native = srv.handle_http_request({
+            .method = "PUT",
+            .target = "/api/v1/services/qq_alt/binding",
+            .body = R"({"mode":"native","target":"native_mock","reverse_ws_port":8305})",
+        });
+        expect(eq(bind_native.status, 200u));
+        expect(bind_native.body.contains(R"("bound_mode": "native")"));
+        expect(bind_native.body.contains(R"("restart_required": true)"));
+        {
+            std::ifstream ifs(cfg_path, std::ios::binary);
+            std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            expect(raw.contains("ws://127.0.0.1:8305/ws"));
+            expect(raw.contains(R"("enabled": true)"));
+            expect(raw.contains("tok123"));
+        }
+
+        // Rebind to bridged agent dsh (disables reverse_ws, creates/enables channel qq_alt, binds dsh)
+        auto bind_ch = srv.handle_http_request({
+            .method = "PUT",
+            .target = "/api/v1/services/qq_alt/binding",
+            .body = R"({"mode":"channel","target":"dsh","endpoint":"ws://127.0.0.1:5702"})",
+        });
+        expect(eq(bind_ch.status, 200u));
+        expect(bind_ch.body.contains(R"("bound_mode": "channel")"));
+        expect(bind_ch.body.contains(R"("bound_target": "dsh")"));
+        {
+            std::ifstream ifs(cfg_path, std::ios::binary);
+            std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            expect(raw.contains(R"("enabled": false)"));
+        }
+        auto channels = srv.handle_http_request({.method = "GET", .target = "/api/v1/channels"});
+        expect(channels.body.contains("qq_alt"));
+        expect(channels.body.contains("ws://127.0.0.1:5702"));
+        auto bindings = srv.handle_http_request({.method = "GET", .target = "/api/v1/bindings"});
+        expect(bindings.body.contains("qq_alt"));
+        expect(bindings.body.contains("dsh"));
+
+        // Clear binding
+        auto bind_none = srv.handle_http_request({
+            .method = "PUT",
+            .target = "/api/v1/services/qq_alt/binding",
+            .body = R"({"mode":"none"})",
+        });
+        expect(eq(bind_none.status, 200u));
+        auto del = srv.handle_http_request({.method = "DELETE", .target = "/api/v1/services/qq_alt"});
+        expect(eq(del.status, 204u));
+        auto gone = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_alt"});
+        expect(eq(gone.status, 404u));
+
+        std::filesystem::remove_all(tmp);
+    }};

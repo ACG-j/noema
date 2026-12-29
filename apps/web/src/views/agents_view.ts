@@ -9,7 +9,8 @@ export function renderAgentsView(state: AppState): string {
 
   const createForm = state.showCreateAgent
     ? `
-      <form id="ag-create-form" class="panel form-stack section">
+      <section class="section">
+      <form id="ag-create-form" class="panel form-stack">
         <div class="section-head" style="margin-bottom:0">
           <h2>添加后端</h2>
           <button type="button" class="btn-link" id="ag-create-cancel">取消</button>
@@ -36,7 +37,8 @@ export function renderAgentsView(state: AppState): string {
           <label class="check" style="margin-right:auto"><input type="checkbox" name="enabled" checked /> 立即启用</label>
           <button type="submit" class="btn btn-sm">添加</button>
         </div>
-      </form>`
+      </form>
+      </section>`
     : "";
 
   const nativeServices = state.services.filter((s) => s.role === "native_agent" || s.id === "miyu_im");
@@ -54,10 +56,10 @@ export function renderAgentsView(state: AppState): string {
         <div class="flat-row">
           <div class="row-lead">
             <i class="dot ${dotCls}"></i>
-            <div class="row-text">
+            <div class="row-text col">
               <div class="row-title">
                 <span>${escapeHtml(svc.label)}</span>
-                <span class="tag">${imMissing ? "待装 IM" : "原生"}</span>
+                <span class="tag quiet">${imMissing ? "待装 IM" : "原生"}</span>
               </div>
               <div class="row-sub">${escapeHtml(sub)}</div>
             </div>
@@ -83,11 +85,11 @@ export function renderAgentsView(state: AppState): string {
         <div class="flat-row">
           <div class="row-lead">
             <i class="dot ${a.enabled ? "ok" : "off"}"></i>
-            <div class="row-text">
+            <div class="row-text col">
               <div class="row-title">
                 <span>${escapeHtml(a.id)}</span>
-                ${isDefault ? `<span class="tag solid">默认</span>` : ""}
-                <span class="tag">${escapeHtml(cap?.label ?? a.kind)}</span>
+                ${isDefault ? `<span class="tag accent">默认</span>` : ""}
+                <span class="tag quiet">${escapeHtml(cap?.label ?? a.kind)}</span>
               </div>
               ${cmdLine ? `<div class="row-sub mono">${escapeHtml(cmdLine)}</div>` : ""}
             </div>

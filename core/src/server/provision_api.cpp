@@ -273,20 +273,36 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     state->push_step("deepsuki", "warn", "未检测到 noema-qq-deepsuki，已登记服务项（待部署）");
                 }
 
-                upsert_service(cfg_copy, noema::model::ManagedServiceConfig{
-                    .id = "qq_deepsuki",
-                    .label = "DeepSuki QQ",
-                    .role = "channel",
-                    .kind = unit_ok ? "systemd_user" : "subos",
-                    .deploy_mode = "subos",
-                    .unit = unit_ok ? "noema-qq-deepsuki.service" : "",
-                    .subos_name = "noema-qq-deepsuki",
-                    .admin_url = "http://127.0.0.1:6099",
-                    .backend_kind = has_env ? "onebot_webui" : "",
-                    .backend_url = has_env ? "http://127.0.0.1:6099" : "",
-                    .backend_env_file = has_env ? env_path : "",
-                    .note = "QQ 协议端与签名（SubOS 隔离）",
-                });
+                std::string cfg_path = "~/.local/state/noema/subos/qq-deepsuki/qqnt/data/config.json";
+                bool has_cfg = std::filesystem::exists(detail::expand_home_pv(cfg_path), ec);
+                auto existing_it = std::ranges::find_if(cfg_copy.services, [](const auto& s) { return s.id == "qq_deepsuki"; });
+                if (existing_it == cfg_copy.services.end()) {
+                    upsert_service(cfg_copy, noema::model::ManagedServiceConfig{
+                        .id = "qq_deepsuki",
+                        .label = "DeepSuki QQ",
+                        .role = "channel",
+                        .kind = unit_ok ? "systemd_user" : "subos",
+                        .deploy_mode = "subos",
+                        .unit = unit_ok ? "noema-qq-deepsuki.service" : "",
+                        .subos_name = "noema-qq-deepsuki",
+                        .admin_url = "http://127.0.0.1:6099",
+                        .backend_kind = has_env ? "onebot_webui" : "",
+                        .backend_url = has_env ? "http://127.0.0.1:6099" : "",
+                        .backend_env_file = has_env ? env_path : "",
+                        .backend_config_file = has_cfg ? cfg_path : "",
+                        .bound_mode = apply_req.default_agent == "miyu" ? "native" : "channel",
+                        .bound_target = apply_req.default_agent == "miyu" ? "miyu_im" : apply_req.default_agent,
+                        .note = "默认 QQ 协议端（SubOS 隔离）",
+                    });
+                } else {
+                    if (existing_it->backend_config_file.empty() && has_cfg) {
+                        existing_it->backend_config_file = cfg_path;
+                    }
+                    if (existing_it->bound_mode.empty()) {
+                        existing_it->bound_mode = apply_req.default_agent == "miyu" ? "native" : "channel";
+                        existing_it->bound_target = apply_req.default_agent == "miyu" ? "miyu_im" : apply_req.default_agent;
+                    }
+                }
                 if (has_env) {
                     next_route = "#/services/qq_deepsuki";
                 }

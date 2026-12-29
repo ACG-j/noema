@@ -120,7 +120,12 @@ export interface ManagedServiceState {
   subos_name: string;
   admin_url: string;
   backend_kind: string;
+  backend_url: string;
   has_backend: boolean;
+  bound_mode: string;
+  bound_target: string;
+  bound_channel_id: string;
+  has_config_file: boolean;
   note: string;
   running: boolean;
   can_start: boolean;
@@ -132,6 +137,46 @@ export interface ManagedServiceState {
   peer_version: string;
   status_text: string;
   error: string;
+}
+
+export interface CreateServiceRequest {
+  id: string;
+  label?: string;
+  driver?: string;
+  mode: "deploy" | "attach";
+  webui_port?: number;
+  qsign_port?: number;
+  onebot_port?: number;
+  backend_url?: string;
+  backend_env_file?: string;
+  backend_config_file?: string;
+  endpoint_url?: string;
+  unit?: string;
+  subos_name?: string;
+  bind_mode?: "native" | "channel" | "";
+  bind_target?: string;
+  bind_port?: number;
+  start_now?: boolean;
+}
+
+export interface ServiceBindingRequest {
+  mode: "native" | "channel" | "none";
+  target?: string;
+  reverse_ws_port?: number;
+  endpoint?: string;
+  onebot_port?: number;
+  restart?: boolean;
+}
+
+export interface ServiceBindingResponse {
+  ok: boolean;
+  id: string;
+  bound_mode: string;
+  bound_target: string;
+  bound_channel_id: string;
+  restart_required: boolean;
+  restarted: boolean;
+  detail: string;
 }
 
 export interface ServiceLogsResponse {
@@ -211,6 +256,7 @@ export interface SetupProbe {
   xlings: SetupXlingsProbe;
   miyu: SetupMiyuProbe;
   deepsuki: SetupBackendProbe;
+  backends: SetupBackendProbe[];
   cli_agents: SetupCliAgentProbe[];
   active_mode: string;
   active_agent: string;
@@ -416,6 +462,18 @@ export const noemaApi = {
   },
   clearLogs: () => requestVoid("/logs", { method: "DELETE" }),
   services: () => requestJson<ManagedServiceState[]>("/services"),
+  createService: (payload: CreateServiceRequest) =>
+    requestJson<{ ok: boolean; id: string; admin_url: string }>("/services", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteService: (id: string) =>
+    requestVoid(`/services/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  setServiceBinding: (id: string, payload: ServiceBindingRequest) =>
+    requestJson<ServiceBindingResponse>(`/services/${encodeURIComponent(id)}/binding`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   serviceAction: (id: string, action: "start" | "stop" | "restart") =>
     requestJson<ManagedServiceState>(`/services/${encodeURIComponent(id)}/${action}`, { method: "POST" }),
   serviceLogs: (id: string, lines = 80) =>

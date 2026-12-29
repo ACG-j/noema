@@ -111,6 +111,11 @@ private:
     HttpResponseData handle_logs(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_settings(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_services(const HttpRequestData& request, const RouteMatch& match);
+    HttpResponseData handle_create_service(const HttpRequestData& request);
+    HttpResponseData handle_service_binding(
+        const std::string& id,
+        const HttpRequestData& request);
+    HttpResponseData handle_delete_service(const std::string& id);
     HttpResponseData handle_service_backend(
         const noema::model::ManagedServiceConfig& svc,
         const HttpRequestData& request,

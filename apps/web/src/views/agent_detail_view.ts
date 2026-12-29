@@ -115,29 +115,27 @@ export function renderAgentDetailView(state: AppState, agentId: string, sub: Sub
   const isDefault = ag.id === state.settings.default_agent_id;
 
   return `
-    <div class="back-row">
-      <button type="button" class="btn-link" id="ag-back">← 返回 AI 助手</button>
-    </div>
     <header class="page-head">
-      <div>
-        <div class="agent-title">
-          <h1>${escapeHtml(ag.id)}</h1>
-          <span class="tag">${escapeHtml(cap?.label ?? ag.kind)}</span>
-          ${isDefault ? `<span class="tag primary">默认</span>` : ""}
-        </div>
-        <p class="muted">${escapeHtml(cap?.description ?? "")}</p>
+      <div class="page-head-main">
+        <button type="button" class="back-crumb" id="ag-back">← AI 助手</button>
+        <span class="crumb-sep">/</span>
+        <h1>${escapeHtml(ag.id)}</h1>
+        <span class="tag quiet">${escapeHtml(cap?.label ?? ag.kind)}</span>
+        ${isDefault ? `<span class="tag accent">默认</span>` : ""}
       </div>
       <div class="actions">
-        ${externalLinkBtn(ag.admin_url, "原厂面板")}
+        ${externalLinkBtn(ag.admin_url, "面板")}
         ${!isDefault ? `<button type="button" class="btn btn-ghost btn-sm" id="ag-make-default">设为默认</button>` : ""}
         <button type="button" class="btn btn-ghost btn-sm" id="ag-toggle-btn" data-enabled="${ag.enabled ? "1" : "0"}">${ag.enabled ? "停用" : "启用"}</button>
         <button type="button" class="btn btn-danger btn-sm" id="ag-delete-btn">删除</button>
       </div>
     </header>
-    <nav class="subtabs">
-      ${tabs.map((t) => `<button type="button" class="subtab ${t.id === active ? "active" : ""}" data-switch-sub="${t.id}">${escapeHtml(t.label)}</button>`).join("")}
-    </nav>
-    ${body}`;
+    <section class="section">
+      <nav class="subtabs">
+        ${tabs.map((t) => `<button type="button" class="subtab ${t.id === active ? "active" : ""}" data-switch-sub="${t.id}">${escapeHtml(t.label)}</button>`).join("")}
+      </nav>
+      ${body}
+    </section>`;
 }
 
 export function bindAgentDetailView(root: HTMLElement, state: AppState, agentId: string, cb: ViewCb): void {

@@ -55,6 +55,10 @@ struct ManagedServiceConfig {
     std::string backend_kind{};
     std::string backend_url{};
     std::string backend_env_file{};
+    std::string backend_config_file{};
+    std::string bound_mode{};
+    std::string bound_target{};
+    std::string bound_channel_id{};
     std::string note{};
 };
 
@@ -68,7 +72,12 @@ struct ManagedServiceState {
     std::string subos_name{};
     std::string admin_url{};
     std::string backend_kind{};
+    std::string backend_url{};
     bool has_backend{false};
+    std::string bound_mode{};
+    std::string bound_target{};
+    std::string bound_channel_id{};
+    bool has_config_file{false};
     std::string note{};
     bool running{false};
     bool can_start{false};
@@ -80,6 +89,46 @@ struct ManagedServiceState {
     std::string peer_version{};
     std::string status_text{};
     std::string error{};
+};
+
+struct CreateServiceRequest {
+    std::string id{};
+    std::string label{};
+    std::string driver{"deepsuki"};
+    std::string mode{"deploy"};  // "deploy" | "attach"
+    std::uint16_t webui_port{0};
+    std::uint16_t qsign_port{18080};
+    std::uint16_t onebot_port{0};
+    std::string backend_url{};
+    std::string backend_env_file{};
+    std::string backend_config_file{};
+    std::string endpoint_url{};
+    std::string unit{};
+    std::string subos_name{};
+    std::string bind_mode{};  // "native" | "channel" | ""
+    std::string bind_target{};
+    std::uint16_t bind_port{8301};
+    bool start_now{false};
+};
+
+struct ServiceBindingRequest {
+    std::string mode{};  // "native" | "channel" | "none" | ""
+    std::string target{};
+    std::uint16_t reverse_ws_port{8301};
+    std::string endpoint{};
+    std::uint16_t onebot_port{0};
+    bool restart{false};
+};
+
+struct ServiceBindingResponse {
+    bool ok{false};
+    std::string id{};
+    std::string bound_mode{};
+    std::string bound_target{};
+    std::string bound_channel_id{};
+    bool restart_required{false};
+    bool restarted{false};
+    std::string detail{};
 };
 
 struct SetupXlingsProbe {
@@ -131,6 +180,7 @@ struct SetupProbe {
     SetupXlingsProbe xlings{};
     SetupMiyuProbe miyu{};
     SetupBackendProbe deepsuki{};
+    std::vector<SetupBackendProbe> backends{};
     std::vector<SetupCliAgentProbe> cli_agents{};
     std::string active_mode{};
     std::string active_agent{};
@@ -341,6 +391,9 @@ std::expected<std::string, std::string> to_json(const std::vector<LogEntry>& ent
 std::expected<std::string, std::string> to_json(const std::vector<ManagedServiceConfig>& services);
 std::expected<std::string, std::string> to_json(const ManagedServiceState& state);
 std::expected<std::string, std::string> to_json(const std::vector<ManagedServiceState>& states);
+std::expected<CreateServiceRequest, std::string> parse_create_service_json(std::string_view json_text);
+std::expected<ServiceBindingRequest, std::string> parse_service_binding_json(std::string_view json_text);
+std::expected<std::string, std::string> to_json(const ServiceBindingResponse& resp);
 std::expected<std::string, std::string> to_json(const ServiceLogsResponse& logs);
 std::expected<std::string, std::string> to_json(const SetupProbe& probe);
 std::expected<SetupApplyRequest, std::string> parse_setup_apply_json(std::string_view json_text);
