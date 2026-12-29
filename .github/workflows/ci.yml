@@ -84,7 +84,7 @@ jobs:
 
   openkal:
     name: OpenKAL dual-arch .okb pack
-    needs: [checks, web, core]
+    needs: [checks]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -98,17 +98,20 @@ jobs:
       - name: Pack x86_64 + aarch64 OpenKAL bundle
         run: mcpp pack noema --target x86_64-openkal --target aarch64-openkal --pkg-format okb
 
-      - name: Smoke-test packed .okb with okrun
+      - name: Verify and smoke-test packed .okb
         run: |
           okb=$(ls -1 target/dist/noema-*.okb | head -n 1)
           test -f "$okb"
-          okrun_bin="$(command -v okrun || true)"
-          if [ -z "$okrun_bin" ] && [ -x "$HOME/.mcpp/registry/subos/default/bin/okrun" ]; then
-            okrun_bin="$HOME/.mcpp/registry/subos/default/bin/okrun"
-          fi
-          if [ -z "$okrun_bin" ]; then
-            echo "::error::okrun not found to verify $okb"
+          okld_bin="$(command -v okld || find "$HOME/.mcpp/build-cache/v1/tool/mcpplibs" -path "*/bin/okld" -type f -executable 2>/dev/null | sort -V | tail -n 1)"
+          okrun_bin="$(command -v okrun || find "$HOME/.mcpp/build-cache/v1/tool/mcpplibs" -path "*/bin/okrun" -type f -executable 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$okld_bin" ]; then
+            echo "::error::okld not found to verify $okb"
             exit 1
           fi
+          if [ -z "$okrun_bin" ]; then
+            echo "::error::okrun not found to smoke-test $okb"
+            exit 1
+          fi
+          "$okld_bin" bundle check "$okb"
           "$okrun_bin" "$okb" version
           "$okrun_bin" "$okb" status -c config/noema.example.json | python3 -m json.tool > /dev/null
