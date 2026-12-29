@@ -270,15 +270,13 @@ function render(): void {
           </div>
         </div>
         <nav class="nav">
-          <div class="nav-group">工作台</div>
           <button type="button" class="nav-btn ${isActive("home") ? "active" : ""}" data-nav="home">${ICONS.home}<span>首页</span></button>
           <button type="button" class="nav-btn ${isActive("setup") ? "active" : ""}" data-nav="setup">${ICONS.setup}<span>开箱配置</span></button>
           <button type="button" class="nav-btn ${isActive("services") ? "active" : ""}" data-nav="services">${ICONS.services}<span>服务与环境</span></button>
-          <button type="button" class="nav-btn ${isActive("sessions") ? "active" : ""}" data-nav="sessions">${ICONS.sessions}<span>会话设置</span></button>
-          <button type="button" class="nav-btn ${isActive("agents") ? "active" : ""}" data-nav="agents">${ICONS.agents}<span>AI 助手</span></button>
+          <button type="button" class="nav-btn ${isActive("sessions") ? "active" : ""}" data-nav="sessions">${ICONS.sessions}<span>会话</span></button>
+          <button type="button" class="nav-btn ${isActive("agents") ? "active" : ""}" data-nav="agents">${ICONS.agents}<span>助手</span></button>
           <button type="button" class="nav-btn ${isActive("logs") ? "active" : ""}" data-nav="logs">${ICONS.logs}<span>日志</span></button>
           <div class="nav-sep"></div>
-          <div class="nav-group">系统</div>
           <button type="button" class="nav-btn ${isActive("settings") ? "active" : ""}" data-nav="settings">${ICONS.settings}<span>设置</span></button>
         </nav>
         <div class="side-foot">

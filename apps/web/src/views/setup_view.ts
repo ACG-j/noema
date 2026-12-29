@@ -15,120 +15,103 @@ export function renderSetupView(state: AppState): string {
 
   const agentCards = [
     `
-      <button type="button" class="setup-option ${chosen === "miyu" ? "selected" : ""}" data-setup-agent="miyu">
-        <div class="agent-top">
+      <button type="button" class="opt ${chosen === "miyu" ? "selected" : ""}" data-setup-agent="miyu">
+        <div class="opt-top">
           <strong>Miyu</strong>
-          <span class="tag primary">推荐 · 原生 IM</span>
+          <span class="muted">${miyuHost ? "已安装" : "未安装"}</span>
         </div>
         <div class="muted ellipsis">
-          ${miyuHost ? `本机 ${escapeHtml(probe?.miyu.version || "")}` : "未安装，自动用官方脚本安装"}
-          ${miyuHost && probe?.miyu.im_installed ? " · im 已装" : miyuHost ? " · 待装 im" : ""}
+          ${miyuHost ? `${escapeHtml(probe?.miyu.version || "")}${probe?.miyu.im_installed ? " · im" : ""}` : "官方脚本"}
         </div>
       </button>`,
     ...(probe?.cli_agents ?? []).map((a) => `
-      <button type="button" class="setup-option ${chosen === a.id ? "selected" : ""}" data-setup-agent="${escapeHtml(a.id)}">
-        <div class="agent-top">
+      <button type="button" class="opt ${chosen === a.id ? "selected" : ""}" data-setup-agent="${escapeHtml(a.id)}">
+        <div class="opt-top">
           <strong>${escapeHtml(a.label)}</strong>
-          <span class="tag ${a.installed ? "ok" : ""}">${a.installed ? "已安装" : "未检测到"}</span>
+          <span class="muted">${a.installed ? "已安装" : "未安装"}</span>
         </div>
-        <div class="muted ellipsis" title="${escapeHtml(a.path || a.command)}">${a.installed ? escapeHtml(a.path) : `由 Noema 桥接（需要 ${escapeHtml(a.command)}）`}</div>
+        <div class="muted ellipsis mono" title="${escapeHtml(a.path || a.command)}">${escapeHtml(a.installed ? a.path : a.command)}</div>
       </button>`),
   ].join("");
 
   const miyuModeSection =
     chosen === "miyu"
       ? `
-        <div class="sub-choice">
-          <div class="muted" style="margin-bottom:8px">Miyu 部署方式</div>
-          <div class="fields-2">
-            <label class="radio-card ${state.setupMiyuMode === "host" ? "selected" : ""}">
+        <section class="section">
+          <div class="section-head"><h2>部署位置</h2></div>
+          <div class="grid-2">
+            <label class="radio-opt ${state.setupMiyuMode === "host" ? "selected" : ""}">
               <input type="radio" name="miyu_mode" value="host" ${state.setupMiyuMode === "host" ? "checked" : ""} />
               <div>
-                <strong>使用本机 Miyu</strong>
-                <div class="muted">${miyuHost ? "直接纳管现有配置与 IM 插件" : "在当前用户 ~/.local/bin 安装"}</div>
+                <strong style="color:var(--text);font-size:0.86rem">本机</strong>
+                <div class="muted">${miyuHost ? "纳管现有" : "~/.local/bin"}</div>
               </div>
             </label>
-            <label class="radio-card ${state.setupMiyuMode === "subos" ? "selected" : ""}">
+            <label class="radio-opt ${state.setupMiyuMode === "subos" ? "selected" : ""}">
               <input type="radio" name="miyu_mode" value="subos" ${state.setupMiyuMode === "subos" ? "checked" : ""} />
               <div>
-                <strong>在 SubOS 中隔离部署</strong>
-                <div class="muted">${miyuSubos ? "noema-miyu 已部署" : xlingsOk ? "创建 noema-miyu 并跑官方脚本" : "需要先安装 xlings"}</div>
+                <strong style="color:var(--text);font-size:0.86rem">SubOS 隔离</strong>
+                <div class="muted">${miyuSubos ? "noema-miyu 已存在" : xlingsOk ? "新建 noema-miyu" : "需安装 xlings"}</div>
               </div>
             </label>
           </div>
-        </div>`
+        </section>`
       : "";
 
   const jobSteps = (job?.steps ?? [])
     .map((s) => {
       const dotCls = s.status === "ok" ? "ok" : s.status === "error" ? "err" : "warn";
-      return `<div class="row-item pad"><div class="agent-title"><i class="dot ${dotCls}"></i><span>${escapeHtml(s.detail)}</span></div><span class="tag">${escapeHtml(s.status)}</span></div>`;
+      return `<div class="flat-row"><div class="row-lead"><i class="dot ${dotCls}"></i><span class="dim">${escapeHtml(s.detail)}</span></div><span class="row-meta">${escapeHtml(s.status)}</span></div>`;
     })
     .join("");
 
   return `
     <header class="page-head">
-      <div class="page-head-main">
-        <h1>开箱配置</h1>
-        <p class="muted">选好助手与消息后端，自动完成检测、安装、插件配置与对接。</p>
-      </div>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost btn-sm" id="setup-reprobe">${ICONS.refresh}<span>重新检测</span></button>
-      </div>
+      <h1>开箱配置</h1>
+      <button type="button" class="btn btn-ghost btn-sm" id="setup-reprobe">${ICONS.refresh}<span>重新检测</span></button>
     </header>
 
-    <section class="block card form-stack">
-      <div class="step-head"><span class="step-num">1</span><h2>选择默认助手</h2></div>
+    <section class="section">
+      <div class="section-head"><h2>默认助手</h2></div>
       <div class="grid-2">${agentCards}</div>
-      ${miyuModeSection}
     </section>
 
-    <section class="block card form-stack">
-      <div class="step-head"><span class="step-num">2</span><h2>选择消息平台与后端</h2></div>
-      <div class="grid-2">
-        <div class="setup-option selected">
-          <div class="agent-top">
-            <strong>QQ · DeepSuki (OneBot v11)</strong>
-            <span class="tag ${dsReady ? "ok" : ""}">${dsReady ? "已部署" : dsXlings ? "xlings 已装" : "待安装"}</span>
-          </div>
-          <div class="muted">
-            ${dsReady
-              ? `检测到 noema-qq-deepsuki（${probe?.deepsuki.running ? "运行中" : "已停止"}），可直接纳管并扫码登录`
-              : xlingsOk
-                ? `可用 xlings 安装 xim:deepsuki-qqnt ${escapeHtml(probe?.xlings.deepsuki_version || "")}`
-                : "未检测到 xlings"}
-          </div>
+    ${miyuModeSection}
+
+    <section class="section">
+      <div class="section-head"><h2>消息后端</h2></div>
+      <div class="opt selected" style="cursor:default">
+        <div class="opt-top">
+          <strong>QQ · DeepSuki</strong>
+          <span class="muted">${dsReady ? (probe?.deepsuki.running ? "运行中" : "已部署") : dsXlings ? "xlings 已装" : "待安装"}</span>
         </div>
-        <div class="setup-option disabled">
-          <div class="agent-top">
-            <strong>QQ · NapCat / 其他平台</strong>
-            <span class="tag">手动接入</span>
-          </div>
-          <div class="muted">通过首页「+ 新建连接」接入标准 OneBot v11 服务。</div>
-        </div>
+        <div class="muted">${dsReady ? "noema-qq-deepsuki" : xlingsOk ? `xim:deepsuki-qqnt ${escapeHtml(probe?.xlings.deepsuki_version || "")}` : "未检测到 xlings"}</div>
       </div>
-      <div class="form-foot">
+    </section>
+
+    <section class="section">
+      <div class="form-foot" style="justify-content:space-between">
         <div class="checks">
-          <label class="check"><input type="checkbox" id="setup-deploy-missing" ${state.setupDeployMissing ? "checked" : ""} /> 缺少组件自动安装</label>
-          <label class="check"><input type="checkbox" id="setup-start-services" ${state.setupStartServices ? "checked" : ""} /> 完成后自动启动</label>
+          <label class="check"><input type="checkbox" id="setup-deploy-missing" ${state.setupDeployMissing ? "checked" : ""} /> 缺失时自动安装</label>
+          <label class="check"><input type="checkbox" id="setup-start-services" ${state.setupStartServices ? "checked" : ""} /> 完成后启动</label>
         </div>
-        <button type="button" class="btn btn-sm" id="setup-apply-btn" ${state.setupBusy || job?.running ? "disabled" : ""}>
-          ${job?.running || state.setupBusy ? "正在配置..." : "一键安装并配通"}
+        <button type="button" class="btn" id="setup-apply-btn" ${state.setupBusy || job?.running ? "disabled" : ""}>
+          ${job?.running || state.setupBusy ? "配置中…" : "应用配置"}
         </button>
       </div>
     </section>
 
     ${job && (job.running || job.steps.length || job.error) ? `
-      <section class="block card form-stack">
-        <div class="block-head" style="margin-bottom:0">
-          <h2>执行进度</h2>
-          <span class="tag ${job.ok ? "ok" : job.error ? "err" : ""}">${job.running ? "执行中" : job.ok ? "已完成" : "失败"}</span>
+      <section class="section">
+        <div class="section-head">
+          <h2>进度</h2>
+          <span class="muted">${job.running ? "执行中" : job.ok ? "已完成" : "失败"}</span>
         </div>
-        <div class="row-list">${jobSteps}</div>
-        ${job.error ? `<div class="muted" style="color:var(--err)">${escapeHtml(job.error)}</div>` : ""}
+        <div class="flat-list">${jobSteps}</div>
+        ${job.error ? `<div class="muted" style="color:var(--err);margin-top:8px">${escapeHtml(job.error)}</div>` : ""}
         ${job.ok ? `
-          <div class="actions">
-            <button type="button" class="btn btn-sm" id="setup-open-next">前往登录 / 管理</button>
+          <div class="actions" style="margin-top:12px">
+            <button type="button" class="btn btn-sm" id="setup-open-next">前往管理</button>
             <button type="button" class="btn btn-ghost btn-sm" id="setup-open-agents">查看助手</button>
           </div>` : ""}
       </section>` : ""}

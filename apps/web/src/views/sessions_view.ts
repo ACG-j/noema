@@ -12,22 +12,22 @@ export function renderSessionsView(state: AppState): string {
   const chRows = state.channels
     .map((ch) => {
       const rules: string[] = [];
-      if (ch.require_mention_in_group) rules.push("群聊需 @");
-      if (ch.allow_groups.length) rules.push(`允许 ${ch.allow_groups.length} 个群`);
-      if (ch.allow_users.length) rules.push(`允许 ${ch.allow_users.length} 个用户`);
-      if (ch.trigger_prefixes.length) rules.push(`前缀 ${ch.trigger_prefixes.join(" / ")}`);
+      if (ch.require_mention_in_group) rules.push("需 @");
+      if (ch.allow_groups.length) rules.push(`${ch.allow_groups.length} 群`);
+      if (ch.allow_users.length) rules.push(`${ch.allow_users.length} 用户`);
+      if (ch.trigger_prefixes.length) rules.push(ch.trigger_prefixes.join(" / "));
       return `
-        <div class="row-item">
-          <div>
-            <strong>${escapeHtml(ch.id)}</strong>
-            <div class="muted">${escapeHtml(rules.join(" · ") || "不限制群聊和私聊")}</div>
+        <div class="flat-row">
+          <div class="row-text">
+            <div class="row-title">${escapeHtml(ch.id)}</div>
+            <div class="row-sub">${escapeHtml(rules.join(" · ") || "无限制")}</div>
           </div>
           <div class="actions">
             <label class="check">
               <input type="checkbox" data-sess-mention="${escapeHtml(ch.id)}" ${ch.require_mention_in_group ? "checked" : ""} />
-              群聊需 @
+              需 @
             </label>
-            <button type="button" class="icon-btn" title="详细规则" data-open-channel="${escapeHtml(ch.id)}">${GEAR_SVG}</button>
+            <button type="button" class="icon-btn" title="规则" data-open-channel="${escapeHtml(ch.id)}">${GEAR_SVG}</button>
           </div>
         </div>`;
     })
@@ -36,10 +36,10 @@ export function renderSessionsView(state: AppState): string {
   const sessRows = state.sessions
     .map(
       (s) => `
-      <div class="row-item pad">
-        <div>
-          <strong class="mono">${escapeHtml(s.key)}</strong>
-          <div class="muted mono">${escapeHtml(s.session_id)}</div>
+      <div class="flat-row">
+        <div class="row-text">
+          <div class="row-title mono">${escapeHtml(s.key)}</div>
+          <div class="row-sub mono">${escapeHtml(s.session_id)}</div>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-reset-sess="${escapeHtml(s.key)}">重置</button>
       </div>`
@@ -48,20 +48,19 @@ export function renderSessionsView(state: AppState): string {
 
   return `
     <header class="page-head">
-      <div class="page-head-main">
-        <h1>会话设置</h1>
-        <p class="muted">管理各个连接的群聊/私聊触发规则，或清空已有对话上下文。</p>
-      </div>
+      <h1>会话</h1>
     </header>
 
-    <section class="block card">
-      <div class="block-head"><h2>连接规则</h2></div>
-      ${chRows || `<div class="empty">还没有连接，先回首页添加一个。</div>`}
+    <section class="section">
+      <div class="section-head"><h2>触发规则</h2></div>
+      ${chRows ? `<div class="flat-list">${chRows}</div>` : `<div class="empty">无连接</div>`}
     </section>
 
-    <section class="block card">
-      <div class="block-head"><h2>活跃会话 (${state.sessions.length})</h2></div>
-      <div class="row-list">${sessRows || `<div class="empty">当前没有正在进行的对话。</div>`}</div>
+    <section class="section">
+      <div class="section-head">
+        <div class="section-title"><h2>活跃会话</h2><span>${state.sessions.length}</span></div>
+      </div>
+      ${sessRows ? `<div class="flat-list">${sessRows}</div>` : `<div class="empty">无</div>`}
     </section>
   `;
 }
@@ -75,7 +74,7 @@ export function bindSessionsView(root: HTMLElement, cb: ViewCb): void {
       const id = box.dataset.sessMention!;
       void noemaApi
         .patchChannel(id, { require_mention_in_group: box.checked })
-        .then(() => cb.onMutated(`已更新 ${id} 的群聊 @ 规则`))
+        .then(() => cb.onMutated(`已更新 ${id}`))
         .catch((err) => cb.onError(errorMessage(err)));
     });
   });
@@ -84,7 +83,7 @@ export function bindSessionsView(root: HTMLElement, cb: ViewCb): void {
       const key = btn.dataset.resetSess!;
       void noemaApi
         .deleteSession(key)
-        .then(() => cb.onMutated(`已重置对话 ${key}`))
+        .then(() => cb.onMutated(`已重置 ${key}`))
         .catch((err) => cb.onError(errorMessage(err)));
     });
   });

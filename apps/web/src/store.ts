@@ -69,6 +69,7 @@ export interface AppState {
   backendLogsText: string;
   backendQrUrl: string;
   backendContactQuery: string;
+  backendContactTab: "friends" | "groups";
   wsConnected: boolean;
   connError: string | null;
   authRequired: boolean;
@@ -122,6 +123,7 @@ export function createInitialState(): AppState {
     backendLogsText: "",
     backendQrUrl: "",
     backendContactQuery: "",
+    backendContactTab: "friends",
     wsConnected: false,
     connError: null,
     authRequired: false,
