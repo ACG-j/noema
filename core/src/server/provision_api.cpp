@@ -23,6 +23,13 @@ namespace noema::server {
 
 namespace {
 
+constexpr std::string_view kMiyuInstallScript =
+    "command -v curl >/dev/null 2>&1 || { echo 'curl is required to download Miyu' >&2; exit 127; }; "
+    "tmp=\"$(mktemp)\" || exit 1; "
+    "trap 'rm -f \"$tmp\"' EXIT; "
+    "curl -fsSL https://shorin.xyz/miyusetup -o \"$tmp\" || exit $?; "
+    "sh \"$tmp\" --home";
+
 std::string json_escape_pa(std::string_view text) {
     std::string out;
     out.reserve(text.size() + 8);
@@ -338,7 +345,7 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     if ((!chk || chk->exit_code != 0) && apply_req.deploy_missing) {
                         state->push_step("miyu_install", "running", "正在 SubOS 内执行官方脚本安装 Miyu (--home)...");
                         auto inst = noema::process::run_capture(
-                            maybe_subos(subos_name, "sh", {"-c", "curl -fsSL https://shorin.xyz/miyusetup | sh -s -- --home"}));
+                            maybe_subos(subos_name, "sh", {"-c", std::string{kMiyuInstallScript}}));
                         if (!inst || inst->exit_code != 0) {
                             std::string err = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
                             return fail("miyu_install", "SubOS 安装 Miyu 失败: " + err);
@@ -354,7 +361,7 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         }
                         state->push_step("miyu_install", "running", "正在执行官方脚本安装 Miyu (--home)...");
                         auto inst = noema::process::run_capture(
-                            {.executable = "sh", .args = {"-c", "curl -fsSL https://shorin.xyz/miyusetup | sh -s -- --home"}});
+                            {.executable = "sh", .args = {"-c", std::string{kMiyuInstallScript}}});
                         if (!inst || inst->exit_code != 0) {
                             std::string err = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
                             return fail("miyu_install", "安装 Miyu 失败: " + err);
