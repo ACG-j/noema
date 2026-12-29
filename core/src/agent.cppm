@@ -33,18 +33,12 @@ public:
     std::string_view stdout_text,
     std::string_view fallback_session_id = {});
 
-[[nodiscard]] std::expected<InvokeReply, std::string> parse_miyu_json_output(
-    std::string_view stdout_text,
-    std::string_view fallback_session_id = {});
-
 [[nodiscard]] std::vector<noema::model::AgentCapabilitiesView> all_agent_capabilities();
 [[nodiscard]] std::optional<noema::model::AgentCapabilitiesView> agent_capabilities_for(std::string_view kind);
 
+std::unique_ptr<Driver> make_acp_driver(noema::model::AgentConfig config);
 std::unique_ptr<Driver> make_claude_driver(noema::model::AgentConfig config);
 std::unique_ptr<Driver> make_codex_driver(noema::model::AgentConfig config);
-std::unique_ptr<Driver> make_dsh_driver(noema::model::AgentConfig config);
-std::unique_ptr<Driver> make_miyu_driver(noema::model::AgentConfig config);
-std::unique_ptr<Driver> make_miyu_cli_driver(noema::model::AgentConfig config);
 
 class Registry {
 public:

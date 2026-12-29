@@ -118,14 +118,6 @@ export function agentCap(state: AppState, kind: string): AgentCapabilities | und
   return state.capabilities.agent_kinds.find((k) => k.kind === kind);
 }
 
-export function visibleAgents(state: AppState): AgentConfig[] {
-  return state.agents.filter((a) => !agentCap(state, a.kind)?.is_relay);
-}
-
-export function relayAgents(state: AppState): AgentConfig[] {
-  return state.agents.filter((a) => Boolean(agentCap(state, a.kind)?.is_relay));
-}
-
 export function channelDriverInfo(state: AppState, driver: string): ChannelDriverInfo | undefined {
   return state.capabilities.channel_drivers.find((d) => d.driver === driver);
 }

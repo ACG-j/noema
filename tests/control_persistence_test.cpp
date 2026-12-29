@@ -63,7 +63,6 @@ noema::server::RuntimeHooks make_test_hooks(
     return noema::server::RuntimeHooks{
         .channel_states = [&dispatcher] { return dispatcher.channel_states(); },
         .connected_channels = [&dispatcher] { return dispatcher.connected_channel_count(); },
-        .forward_bridges = [&dispatcher] { return dispatcher.forward_bridge_count(); },
         .on_config_changed = [&dispatcher](const noema::model::AppConfig& cfg) {
             return dispatcher.apply_config(cfg);
         },

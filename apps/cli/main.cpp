@@ -40,7 +40,6 @@ noema::server::RuntimeHooks wire_runtime_hooks(
     return noema::server::RuntimeHooks{
         .channel_states = [&dispatcher] { return dispatcher.channel_states(); },
         .connected_channels = [&dispatcher] { return dispatcher.connected_channel_count(); },
-        .forward_bridges = [&dispatcher] { return dispatcher.forward_bridge_count(); },
         .on_config_changed = [&dispatcher](const noema::model::AppConfig& next_cfg) {
             return dispatcher.apply_config(next_cfg);
         },
@@ -278,10 +277,9 @@ int cmd_serve(const ParsedArgs& parsed) {
 
     server.log("info", "server",
                "listening on " + cfg->listen_host + ":" + std::to_string(*port) +
-                   " (" + std::to_string(*started_channels) + " channel(s), " +
-                   std::to_string(dispatcher.forward_bridge_count()) + " forward bridge(s))");
-    std::println("[noema] RESTful control plane listening on {}:{} ({} channel(s), {} forward bridge(s))",
-                 cfg->listen_host, *port, *started_channels, dispatcher.forward_bridge_count());
+                   " (" + std::to_string(*started_channels) + " channel(s))");
+    std::println("[noema] RESTful control plane listening on {}:{} ({} channel(s))",
+                 cfg->listen_host, *port, *started_channels);
 
     boost::asio::signal_set signals{io};
     boost::system::error_code sig_ec;

@@ -9,9 +9,6 @@ export interface ChannelRuntimeState {
   enabled: boolean;
   active: boolean;
   connected: boolean;
-  mode: string;
-  forward_agent_id: string;
-  upstream_connected: boolean;
 }
 
 export interface RuntimeStats {
@@ -37,7 +34,6 @@ export interface StatusSnapshot {
   agent_count: number;
   active_sessions: number;
   connected_channels: number;
-  forward_bridges: number;
   enabled_channels: string[];
   enabled_agents: string[];
   channel_states: ChannelRuntimeState[];
@@ -69,11 +65,7 @@ export interface AgentConfig {
   command: string;
   args: string[];
   subos_name: string;
-  endpoint: string;
-  access_token: string;
-  self_id: string;
   persona_file: string;
-  persona_name: string;
   admin_url: string;
   bind_channels: string[];
   enabled: boolean;
@@ -84,10 +76,7 @@ export interface AgentCapabilities {
   label: string;
   description: string;
   supports_persona_file: boolean;
-  supports_persona_name: boolean;
-  is_relay: boolean;
   uses_command: boolean;
-  uses_endpoint: boolean;
 }
 
 export interface ChannelDriverInfo {

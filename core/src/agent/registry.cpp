@@ -8,54 +8,25 @@ namespace noema::agent {
 std::vector<noema::model::AgentCapabilitiesView> all_agent_capabilities() {
     return {
         {
+            .kind = "acp",
+            .label = "ACP 通用助手",
+            .description = "通过标准 ACP（stdio JSON-RPC 2.0）常驻连接任意兼容工具，如 miyu acp、dsh --profile acp、agy acp",
+            .supports_persona_file = true,
+            .uses_command = true,
+        },
+        {
             .kind = "claude_cli",
             .label = "Claude Code",
             .description = "通过本机 claude 命令行对话，支持编辑 SOUL.md 人设与会话续接",
             .supports_persona_file = true,
-            .supports_persona_name = false,
-            .is_relay = false,
             .uses_command = true,
-            .uses_endpoint = false,
         },
         {
             .kind = "codex_cli",
             .label = "Codex",
             .description = "通过本机 codex 命令行对话，支持编辑 SOUL.md 人设与线程续接",
             .supports_persona_file = true,
-            .supports_persona_name = false,
-            .is_relay = false,
             .uses_command = true,
-            .uses_endpoint = false,
-        },
-        {
-            .kind = "dsh_rpc",
-            .label = "DSH 常驻助手",
-            .description = "通过常驻 ACP 协议连接本机 dsh，响应快且支持 SOUL.md 人设",
-            .supports_persona_file = true,
-            .supports_persona_name = false,
-            .is_relay = false,
-            .uses_command = true,
-            .uses_endpoint = false,
-        },
-        {
-            .kind = "miyu_cli",
-            .label = "Miyu 命令行对话",
-            .description = "调用 miyu ask 对话；人设由 Miyu 自身管理（可填 persona 名称），不读取 SOUL.md",
-            .supports_persona_file = false,
-            .supports_persona_name = true,
-            .is_relay = false,
-            .uses_command = true,
-            .uses_endpoint = false,
-        },
-        {
-            .kind = "miyu_forward",
-            .label = "Miyu 透明转发",
-            .description = "将消息平台原样转发给 miyu im；人设、白名单与策略均在 Miyu 面板管理",
-            .supports_persona_file = false,
-            .supports_persona_name = false,
-            .is_relay = true,
-            .uses_command = false,
-            .uses_endpoint = true,
         },
     };
 }
@@ -74,16 +45,15 @@ std::expected<void, std::string> Registry::register_from_config(const noema::mod
         return std::unexpected("agent config id is empty");
     }
     std::unique_ptr<Driver> driver;
-    if (config.kind == "claude_cli") {
+    if (config.kind == "acp") {
+        if (config.command.empty()) {
+            return std::unexpected("acp agent '" + config.id + "' requires command (e.g. miyu, dsh, agy)");
+        }
+        driver = make_acp_driver(config);
+    } else if (config.kind == "claude_cli") {
         driver = make_claude_driver(config);
     } else if (config.kind == "codex_cli") {
         driver = make_codex_driver(config);
-    } else if (config.kind == "dsh_rpc") {
-        driver = make_dsh_driver(config);
-    } else if (config.kind == "miyu_forward") {
-        driver = make_miyu_driver(config);
-    } else if (config.kind == "miyu_cli") {
-        driver = make_miyu_cli_driver(config);
     } else {
         return std::unexpected("unsupported agent kind: " + config.kind);
     }
@@ -125,9 +95,7 @@ std::expected<void, std::string> Registry::sync_agent(const noema::model::AgentC
         if (drv_it != drivers_.end() && cfg_it != configs_.end()) {
             const auto& prev = cfg_it->second;
             bool same_driver_spec = prev.kind == config.kind && prev.command == config.command &&
-                                    prev.args == config.args && prev.subos_name == config.subos_name &&
-                                    prev.endpoint == config.endpoint && prev.access_token == config.access_token &&
-                                    prev.self_id == config.self_id && prev.persona_name == config.persona_name;
+                                    prev.args == config.args && prev.subos_name == config.subos_name;
             if (same_driver_spec) {
                 cfg_it->second = config;
                 return {};

@@ -86,16 +86,10 @@ public:
 
     [[nodiscard]] std::size_t channel_count() const noexcept;
     [[nodiscard]] std::size_t connected_channel_count() const noexcept;
-    [[nodiscard]] std::size_t forward_bridge_count() const noexcept;
     [[nodiscard]] std::vector<noema::model::ChannelRuntimeState> channel_states() const;
 
 private:
     using WorkerStrand = boost::asio::strand<boost::asio::thread_pool::executor_type>;
-
-    struct ForwardBridge {
-        noema::model::AgentConfig agent_config{};
-        std::unique_ptr<noema::channel::OneBotClient> upstream{};
-    };
 
     WorkerStrand strand_for(std::string_view channel_id, std::string_view chat_id);
     [[nodiscard]] noema::model::ChannelConfig channel_config_for(std::string_view channel_id) const;
@@ -110,9 +104,6 @@ private:
         const noema::model::IncomingMessage& message,
         const noema::model::ChannelConfig& channel_cfg,
         bool deliver);
-    [[nodiscard]] std::optional<noema::model::AgentConfig> resolve_miyu_forward_agent_for(
-        const noema::model::AppConfig& cfg,
-        std::string_view channel_id) const;
     std::expected<void, std::string> reconcile_channels_locked(
         const noema::model::AppConfig& target_cfg,
         std::vector<std::unique_ptr<noema::channel::OneBotClient>>& to_stop);
@@ -128,7 +119,6 @@ private:
     noema::channel::OneBotClient::StatusCallback status_cb_{};
     std::unordered_map<std::string, std::unique_ptr<noema::channel::OneBotClient>> channels_{};
     std::unordered_map<std::string, noema::model::ChannelConfig> channel_configs_{};
-    std::unordered_map<std::string, ForwardBridge> forward_bridges_{};
     std::unordered_map<std::string, WorkerStrand> chat_strands_{};
     ReplySink reply_sink_{};
     CompletionCallback on_complete_{};

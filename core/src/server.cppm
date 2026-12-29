@@ -51,7 +51,6 @@ private:
 struct RuntimeHooks {
     std::function<std::vector<noema::model::ChannelRuntimeState>()> channel_states{};
     std::function<std::size_t()> connected_channels{};
-    std::function<std::size_t()> forward_bridges{};
     std::function<std::expected<void, std::string>(const noema::model::AppConfig&)> on_config_changed{};
     std::function<std::expected<void, std::string>(const noema::model::AgentConfig&)> on_agent_upserted{};
     std::function<void(std::string_view)> on_agent_removed{};

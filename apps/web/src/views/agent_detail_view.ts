@@ -16,26 +16,17 @@ function renderSettingsTab(ag: AgentConfig, cap: AgentCapabilities | undefined):
     <form id="ag-edit-form" class="card form-stack">
       <h2>基本设置</h2>
       <div class="fields-2">
+        ${cap?.uses_command ? `
+          <label><span>可执行命令</span><input name="command" value="${escapeHtml(ag.command)}" placeholder="例如：miyu、dsh、agy" /></label>
+          <label><span>启动参数</span><input name="args" value="${escapeHtml(ag.args.join(" "))}" placeholder="例如：acp 或 --profile acp" /></label>` : ""}
         <label class="span-2">
           <span>原厂面板地址（可选）</span>
           <input name="admin_url" value="${escapeHtml(ag.admin_url)}" placeholder="例如：http://127.0.0.1:8300" />
         </label>
-        ${cap?.supports_persona_name ? `
-          <label class="span-2">
-            <span>自带人设名称（可选）</span>
-            <input name="persona_name" value="${escapeHtml(ag.persona_name)}" placeholder="对应目标工具里的人设名" />
-          </label>` : ""}
-        ${cap?.uses_endpoint ? `
-          <label class="span-2"><span>转发目标地址</span><input name="endpoint" value="${escapeHtml(ag.endpoint)}" /></label>
-          <label><span>Bot ID</span><input name="self_id" value="${escapeHtml(ag.self_id)}" /></label>
-          <label><span>Token</span><input name="access_token" type="password" value="${escapeHtml(ag.access_token)}" /></label>` : ""}
       </div>
       <details class="adv">
-        <summary>高级设置（命令、参数、隔离环境）</summary>
+        <summary>高级设置（人设文件、隔离环境）</summary>
         <div class="adv-inner">
-          ${cap?.uses_command ? `
-            <label><span>可执行命令</span><input name="command" value="${escapeHtml(ag.command)}" /></label>
-            <label><span>启动参数</span><input name="args" value="${escapeHtml(ag.args.join(" "))}" placeholder="--profile acp" /></label>` : ""}
           ${cap?.supports_persona_file ? `<label class="span-2"><span>SOUL.md 路径</span><input name="persona_file" value="${escapeHtml(ag.persona_file)}" placeholder="保存人设时自动创建" /></label>` : ""}
           <label><span>SubOS 沙箱名称</span><input name="subos_name" value="${escapeHtml(ag.subos_name)}" placeholder="留空宿主机运行" /></label>
         </div>
@@ -111,7 +102,7 @@ export function renderAgentDetailView(state: AppState, agentId: string, sub: Sub
   const cap = agentCap(state, ag.kind);
   const tabs: Array<{ id: SubTab; label: string }> = [{ id: "settings", label: "设置" }];
   if (cap?.supports_persona_file) tabs.push({ id: "persona", label: "人设" });
-  if (!cap?.is_relay) tabs.push({ id: "chat", label: "试聊" });
+  tabs.push({ id: "chat", label: "试聊" });
   tabs.push({ id: "activity", label: "日志" });
 
   const active = tabs.some((t) => t.id === sub) ? sub : "settings";
@@ -138,7 +129,7 @@ export function renderAgentDetailView(state: AppState, agentId: string, sub: Sub
       </div>
       <div class="actions">
         ${externalLinkBtn(ag.admin_url, "原厂面板")}
-        ${!isDefault && !cap?.is_relay ? `<button type="button" class="btn btn-ghost btn-sm" id="ag-make-default">设为默认</button>` : ""}
+        ${!isDefault ? `<button type="button" class="btn btn-ghost btn-sm" id="ag-make-default">设为默认</button>` : ""}
         <button type="button" class="btn btn-ghost btn-sm" id="ag-toggle-btn" data-enabled="${ag.enabled ? "1" : "0"}">${ag.enabled ? "停用" : "启用"}</button>
         <button type="button" class="btn btn-danger btn-sm" id="ag-delete-btn">删除</button>
       </div>
@@ -176,10 +167,6 @@ export function bindAgentDetailView(root: HTMLElement, state: AppState, agentId:
     if (fd.has("command")) patch.command = String(fd.get("command") ?? "").trim();
     if (fd.has("args")) patch.args = argsRaw ? argsRaw.split(/\s+/).filter(Boolean) : [];
     if (fd.has("persona_file")) patch.persona_file = String(fd.get("persona_file") ?? "").trim();
-    if (fd.has("persona_name")) patch.persona_name = String(fd.get("persona_name") ?? "").trim();
-    if (fd.has("endpoint")) patch.endpoint = String(fd.get("endpoint") ?? "").trim();
-    if (fd.has("self_id")) patch.self_id = String(fd.get("self_id") ?? "").trim();
-    if (fd.has("access_token")) patch.access_token = String(fd.get("access_token") ?? "").trim();
     void noemaApi.patchAgent(agentId, patch).then(() => cb.onMutated(`${agentId} 设置已保存`)).catch((err) => cb.onError(errorMessage(err)));
   });
   root.querySelector<HTMLTextAreaElement>("#persona-editor")?.addEventListener("input", (ev) => {

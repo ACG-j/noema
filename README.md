@@ -11,10 +11,9 @@
 ## 核心特性
 
 - **通道无关架构（Channel-Agnostic Core）**：核心数据模型、会话路由与 RESTful API 统一围绕 `channel` / `agent` / `binding` / `session` / `persona` 建模。首个落地通道为 **NT QQ（OneBot v11：`DeepSukiQQNT` / `NapCat` 方言）**，基于 `Boost.Beast` 异步 WebSocket + OpenSSL 3.5（`mcpplibs.mwrap.openssl` 内存 BIO，`ws://` 与 `wss://` TLS 证书/主机名校验）实现消息段/CQ 码解析、原始帧透传、鉴权头注入、发送队列与指数退避重连，后续扩展 Telegram / Discord / Matrix 无需改动主干。
-- **多 AI Agent 驱动与 Miyu 双模式接入**：统一驱动注册表（`noema.agent`），内置 `claude_cli`、`codex_cli`、`miyu_cli`、`miyu_forward`、`dsh_rpc` 驱动：
-  - **CLI 驱动（`claude_cli` / `codex_cli` / `miyu_cli`）**：自动解析 Claude JSON、Codex JSONL 与 `miyu ask --format json` 输出，提取回复文本与真实 `session_id` / `thread_id` / `session` 实现多轮上下文续接，并支持人设注入与 `xlings subos exec` 沙箱化执行。
-  - **常驻 ACP JSON-RPC 驱动（`dsh_rpc`）**：基于 `noema.process::ChildProcess` 常驻双向 stdio 管道启动 `dsh --profile acp`，支持 `initialize` / `session/new` / `session/resume` / `session/prompt`、流式聚合 `agent_message_chunk`、自动应答 `session/request_permission` 与断线拉起恢复。
-  - **Miyu 透明桥接（`miyu_forward`）**：对接 `miyu im` 反向 WebSocket 服务，在 QQ 协议端与 `miyu im` 之间双向无损透传原始 OneBot v11 帧（自动注入 `Authorization: Bearer`、`X-Client-Role: Universal`、`X-Self-ID` 握手头）。
+- **多 AI Agent 驱动与通用 ACP 接入**：统一驱动注册表（`noema.agent`），内置 `acp`、`claude_cli`、`codex_cli` 驱动：
+  - **通用常驻 ACP JSON-RPC 驱动（`acp`）**：基于 `noema.process::ChildProcess` 常驻双向 stdio 管道启动任意兼容 ACP（Agent Client Protocol）的工具（如 `miyu acp`、`dsh --profile acp`、`agy acp`），支持 `initialize` / `session/new` / `session/resume` / `session/prompt`、流式聚合 `agent_message_chunk`、自动应答 `session/request_permission` 与断线拉起恢复。
+  - **CLI 驱动（`claude_cli` / `codex_cli`）**：自动解析 Claude JSON 与 Codex JSONL 输出，提取回复文本与真实 `session_id` / `thread_id` 实现多轮上下文续接，并支持人设注入与 `xlings subos exec` 沙箱化执行。
 - **异步消息调度闭环与防炸群护栏（`noema.runtime`）**：内置工作线程池并按 `(channel_id, chat_id)` 分配独立 `strand`，保证同一会话严格有序、不同会话并发执行；支持按通道配置群/用户白名单（`allow_groups` / `allow_users`）、`@bot` 要求（`require_mention_in_group`）、触发前缀（`trigger_prefixes`）、聊天内 `/new` 与 `/status` 指令、UTF-8 安全的长回复段落自动分段（`max_reply_chars`）及可控的异常回传（`reply_on_error`）。
 - **模块化 CLI（`mcpplibs.cmdline`）**：采用纯 C++23/26 模块库 `mcpplibs.cmdline@0.7.0`，提供紧凑版式帮助输出、类型校验选项与子命令分发，同时原生兼容 Linux 与 OpenKAL 双架构构建。
 - **轻量级 SubOS 沙箱隔离**：无需 Docker/Podman，通过项目级 `xlings.toml`、`xlings.qq-deepsuki.toml`、`xlings.qq-napcat.toml` 声明隔离环境与端口探测，降低本地部署复杂度。
@@ -43,11 +42,9 @@ flowchart LR
     end
 
     subgraph Agents["AI Agent Backends"]
+        ACP["Generic ACP<br/>(miyu / dsh / agy)"]
         CL["Claude Code CLI (JSON)"]
         CX["Codex CLI (JSONL)"]
-        MY1["Miyu CLI (miyu ask --format json)"]
-        MY2["Miyu IM (OneBot v11 WS Forward)"]
-        DS["dsh (JSON-RPC)"]
     end
 
     subgraph Clients["Control Clients"]
@@ -60,12 +57,10 @@ flowchart LR
     CH <--> RUN
     RUN <--> RT
     RUN <--> AG
-    RUN <--> MY2
     AG --> PR
+    PR --> ACP
     PR --> CL
     PR --> CX
-    PR --> MY1
-    PR --> DS
     Clients <--> SV
     SV <--> RT
     SV --> PR
@@ -92,9 +87,9 @@ noema/
 │   ├── process.cppm + process/   # Boost.Process v2 一次性执行与常驻双向管道 ChildProcess
 │   ├── subos.cppm + subos/       # xlings subos 查询与本地空闲端口探测
 │   ├── channel.cppm + channel/   # 异步 OneBot v11 WS 客户端（事件/原始帧双模式）与方言适配
-│   ├── agent.cppm + agent/       # Claude / Codex / Miyu / dsh (ACP JSON-RPC 2.0) 驱动与解析
+│   ├── agent.cppm + agent/       # Generic ACP (JSON-RPC 2.0) / Claude / Codex 驱动与解析
 │   ├── router.cppm + router/     # 线程安全通道-Agent 绑定、会话管理与 Persona 读写
-│   ├── runtime.cppm + runtime/   # 异步消息调度器（线程池 + 按会话 Strand + 通道热重载 + Miyu 透明转发桥）
+│   ├── runtime.cppm + runtime/   # 异步消息调度器（线程池 + 按会话 Strand + 通道热重载）
 │   └── server.cppm + server/     # 异步 RESTful /api/v1 控制面（热生效/原子落盘/本地 dispatch）与静态资源托管
 ├── apps/
 │   ├── cli/main.cpp              # 基于 mcpplibs.cmdline 的 CLI 入口（serve / status / subos-check / version）
@@ -103,8 +98,8 @@ noema/
 └── tests/
     ├── core_test.cpp             # 模型、子进程、路由与 RESTful API 单元测试
     ├── runtime_test.cpp          # OneBot/Claude/Codex 解析、会话续接与回环 WS + 异步 HTTP 端到端测试
-    ├── miyu_cmdline_test.cpp     # Miyu CLI 解析、透明双向 WS 桥接回环 E2E 与 cmdline 解析/lint 隔离测试
-    ├── dsh_process_test.cpp      # ChildProcess 双向管道与 dsh ACP JSON-RPC 2.0 隔离测试
+    ├── cmdline_test.cpp          # mcpplibs.cmdline CLI 解析与 lint 隔离测试
+    ├── acp_process_test.cpp      # ChildProcess 双向管道与通用 ACP JSON-RPC 2.0 隔离测试
     ├── control_persistence_test.cpp # 配置原子落盘、sessions.json 持久化、通道热重载与本地 dispatch 隔离测试
     ├── chat_guardrails_test.cpp  # 群/用户白名单、触发前缀、/new /status、UTF-8 长消息分段与错误回传隔离测试
     └── logs_api_test.cpp         # 环形日志缓冲、GET/DELETE /api/v1/logs 与 URL 编码会话删除隔离测试
@@ -126,7 +121,7 @@ noema/
 # 编译核心库 noema_core 与 CLI 可执行文件 noema
 mcpp build
 
-# 运行全量模块化单元测试（7 个测试程序共 25 cases，全部严格隔离运行）
+# 运行全量模块化单元测试（7 个测试程序共 24 cases，全部严格隔离运行）
 mcpp test
 ```
 
@@ -169,48 +164,45 @@ mcpp run -- serve -c config/noema.json --port 8787 --workers 2
 
 | 命令 | 主要选项 | 说明 |
 | :--- | :--- | :--- |
-| `noema serve [config]` | `--host <ip>`、`-p, --port <N>`、`-w, --workers <N>`、`--require-mention` | 启动共享 `io_context` 的 RESTful 控制面、OneBot 通道与 Miyu 透明转发桥 |
+| `noema serve [config]` | `--host <ip>`、`-p, --port <N>`、`-w, --workers <N>`、`--require-mention` | 启动共享 `io_context` 的 RESTful 控制面与 OneBot 通道 |
 | `noema status [config]` | `-c, --config <path>` | 打印解析后的配置、通道与 Agent 摘要 JSON |
 | `noema subos-check` | `--start-port <N>` | 检查 `xlings` 可用性并探测首个空闲本地端口 |
 | `noema version` | — | 输出当前版本与进程 PID |
 
 ---
 
-## Miyu 接入配置（双模式）
+## 通用 ACP 接入配置
 
-Noema 支持两种互补的 Miyu 接入方式，可在 `config/noema.json` 的 `agents` 列表中按需启用：
-
-### 1. `miyu_forward`（透明双向 OneBot v11 WebSocket 转发）
-
-适合直接复用 `miyu im` 自带的 QQ 会话、群聊策略与多媒体能力。通道绑定到 `miyu_forward` 后，Noema 在 QQ 协议端（DeepSukiQQNT / NapCat）与 `miyu im` 反向 WS 端口之间原样双向透传所有 OneBot v11 帧：
+任何支持 ACP（stdio JSON-RPC 2.0）的工具都可以用同一个 `kind: "acp"` 驱动接入，只需填好 `command` 和 `args`：
 
 ```json
-{
-  "id": "agent_miyu_forward",
-  "kind": "miyu_forward",
-  "command": "miyu",
-  "endpoint": "ws://127.0.0.1:8301/ws",
-  "access_token": "<miyu-im-reverse-ws-token>",
-  "self_id": "10001",
-  "bind_channels": ["qq_deepsuki"],
-  "enabled": true
-}
-```
-
-### 2. `miyu_cli`（调用 `miyu ask --format json`）
-
-适合通道无关的统一路由调度，由 Noema 管理会话映射并调用 `miyu ask --format json --from noema`：首轮按配置传入 `--persona <persona_name>`，后续轮次自动使用 `-s <session>` 续接上下文（省略 `--persona`），并支持通过 `subos_name` 经 `xlings subos exec` 隔离执行：
-
-```json
-{
-  "id": "agent_miyu_cli",
-  "kind": "miyu_cli",
-  "command": "miyu",
-  "subos_name": "",
-  "persona_name": "engineer",
-  "bind_channels": ["qq_deepsuki"],
-  "enabled": true
-}
+[
+  {
+    "id": "miyu",
+    "kind": "acp",
+    "command": "miyu",
+    "args": ["acp"],
+    "admin_url": "http://127.0.0.1:8300",
+    "bind_channels": ["qq_deepsuki"],
+    "enabled": true
+  },
+  {
+    "id": "dsh",
+    "kind": "acp",
+    "command": "dsh",
+    "args": ["--profile", "acp"],
+    "bind_channels": [],
+    "enabled": false
+  },
+  {
+    "id": "agy",
+    "kind": "acp",
+    "command": "agy",
+    "args": ["acp"],
+    "bind_channels": [],
+    "enabled": false
+  }
+]
 ```
 
 ---
@@ -251,7 +243,7 @@ okrun target/dist/noema-0.1.0.okb status -c config/noema.example.json
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | 服务健康检查与版本信息 |
 | `GET` | `/api/v1/status` | 通道、Agent、活跃会话与真实 WS 在线状态的运行概览快照 |
-| `GET` | `/api/v1/runtime/channels` | 查询各消息通道实时在线与转发桥连接状态 |
+| `GET` | `/api/v1/runtime/channels` | 查询各消息通道实时在线连接状态 |
 | `GET` | `/api/v1/config` | 返回当前已加载的完整配置 |
 | `GET` / `POST` | `/api/v1/channels` | 列出所有消息通道 / 新增通道配置（热生效并原子落盘） |
 | `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/channels/{id}` | 查询 / 更新 / 局部修改 / 删除通道（动态启停 WS 并原子落盘） |
@@ -273,10 +265,10 @@ okrun target/dist/noema-0.1.0.okb status -c config/noema.example.json
 - [x] C++26 模块化核心骨架（`model` / `process` / `subos` / `channel` / `agent` / `router` / `runtime` / `server`）
 - [x] 异步 RESTful `/api/v1/*` 控制面与 TypeScript + Vite 控制台
 - [x] OneBot v11 `Boost.Beast` 异步 WebSocket 长连接、断线重连、事件解析与消息调度闭环
-- [x] Claude CLI JSON / Codex CLI JSONL / Miyu CLI JSON 输出解析与真实会话 ID 续接
-- [x] Miyu 透明双向 OneBot v11 WebSocket 转发桥（`miyu_forward`）与 `mcpplibs.cmdline` CLI 框架重构
-- [x] `mcpplibs.mtest` 全量隔离单测（25 cases，含回环 WS、常驻 ACP、热重载/持久化、聊天护栏、实时事件流与鉴权/CORS）与 OpenKAL 双架构（`x86_64` + `aarch64`）合并 `.okb` 打包验证
-- [x] `dsh` 常驻 stdio JSON-RPC 2.0（ACP v1）传输与常驻双向管道子进程封装（`ChildProcess`）
+- [x] Claude CLI JSON / Codex CLI JSONL 输出解析与真实会话 ID 续接
+- [x] 通用 `acp`（stdio JSON-RPC 2.0）驱动（取代已移除的 `dsh_rpc` / `miyu_cli` / `miyu_forward`）与 `mcpplibs.cmdline` CLI 框架重构
+- [x] `mcpplibs.mtest` 全量隔离单测（24 cases，含回环 WS、常驻 ACP、热重载/持久化、聊天护栏、实时事件流与鉴权/CORS）与 OpenKAL 双架构（`x86_64` + `aarch64`）合并 `.okb` 打包验证
+- [x] 常驻双向管道子进程封装（`ChildProcess`）与通用 ACP 断线自动拉起恢复
 - [x] 配置原子持久化、`sessions.json` 会话持久化、控制面与运行时热联动及 `/api/v1/messages/dispatch` 本地调试接口
 - [x] 真实 IM 聊天护栏：按通道群/用户白名单、触发前缀、`@bot` 过滤、聊天内 `/new` 与 `/status` 指令、UTF-8 长回复分段及可控错误回传
 - [x] 后端有界内存环形日志（`GET/DELETE /api/v1/logs`）、`WS /api/v1/events` 实时事件推送与全功能 Web 控制台（通道增删改与实时在线灯、Agent 启停/绑定、`SOUL.md` 在线编辑、会话重置、实时日志、Token 解锁与内置 `dispatch` 测试对话窗）

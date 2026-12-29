@@ -257,9 +257,6 @@ noema::model::StatusSnapshot ControlServer::snapshot_locked() const {
     if (hooks_.connected_channels) {
         snap.connected_channels = hooks_.connected_channels();
     }
-    if (hooks_.forward_bridges) {
-        snap.forward_bridges = hooks_.forward_bridges();
-    }
     if (hooks_.channel_states) {
         snap.channel_states = hooks_.channel_states();
     } else {
@@ -270,7 +267,6 @@ noema::model::StatusSnapshot ControlServer::snapshot_locked() const {
                 .enabled = ch.enabled,
                 .active = false,
                 .connected = false,
-                .mode = "agent",
             });
         }
     }

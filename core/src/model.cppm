@@ -25,15 +25,11 @@ struct ChannelConfig {
 
 struct AgentConfig {
     std::string id{};
-    std::string kind{"claude_cli"};
+    std::string kind{"acp"};
     std::string command{};
     std::vector<std::string> args{};
     std::string subos_name{};
-    std::string endpoint{};
-    std::string access_token{};
-    std::string self_id{};
     std::string persona_file{};
-    std::string persona_name{};
     std::string admin_url{};
     std::vector<std::string> bind_channels{};
     bool enabled{true};
@@ -92,9 +88,6 @@ struct ChannelRuntimeState {
     bool enabled{false};
     bool active{false};
     bool connected{false};
-    std::string mode{"agent"};
-    std::string forward_agent_id{};
-    bool upstream_connected{false};
 };
 
 struct DispatchRequest {
@@ -134,10 +127,7 @@ struct AgentCapabilitiesView {
     std::string label{};
     std::string description{};
     bool supports_persona_file{false};
-    bool supports_persona_name{false};
-    bool is_relay{false};
     bool uses_command{false};
-    bool uses_endpoint{false};
 };
 
 struct ChannelDriverView {
@@ -175,7 +165,6 @@ struct StatusSnapshot {
     std::size_t agent_count{0};
     std::size_t active_sessions{0};
     std::size_t connected_channels{0};
-    std::size_t forward_bridges{0};
     std::vector<std::string> enabled_channels{};
     std::vector<std::string> enabled_agents{};
     std::vector<ChannelRuntimeState> channel_states{};

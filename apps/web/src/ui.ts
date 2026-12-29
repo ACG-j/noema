@@ -50,10 +50,6 @@ export function formatUptime(startedAtMs: number): string {
 export function statusDot(rt: ChannelRuntimeState | undefined, enabled: boolean): { cls: string; text: string } {
   if (!enabled) return { cls: "off", text: "已停用" };
   if (!rt) return { cls: "off", text: "未启动" };
-  if (rt.mode === "miyu_forward") {
-    if (rt.connected && rt.upstream_connected) return { cls: "ok", text: "转发中" };
-    return { cls: "warn", text: rt.connected ? "上游断开" : "未连接" };
-  }
   return rt.connected ? { cls: "ok", text: "在线" } : { cls: "warn", text: "未连接" };
 }
 

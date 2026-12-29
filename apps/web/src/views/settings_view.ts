@@ -1,10 +1,10 @@
 import { noemaApi } from "../api";
-import { visibleAgents, type AppState } from "../store";
+import { type AppState } from "../store";
 import { errorMessage, escapeHtml, externalLinkBtn, parseCsv } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
 export function renderSettingsView(state: AppState): string {
-  const choices = visibleAgents(state);
+  const choices = state.agents;
   const opts = [
     `<option value="">未设定</option>`,
     ...choices.map(

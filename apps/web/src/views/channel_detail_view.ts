@@ -4,10 +4,8 @@ import {
   channelDriverInfo,
   logsForKeywords,
   navigate,
-  relayAgents,
   runtimeStateFor,
   sessionsForChannels,
-  visibleAgents,
   type AppState,
 } from "../store";
 import { errorMessage, escapeHtml, externalLinkBtn, parseCsv, renderLogLines, statusDot } from "../ui";
@@ -25,15 +23,10 @@ export function renderChannelDetailView(state: AppState, channelId: string): str
   const bound = boundAgentsForChannel(state, ch.id);
   const currentAgentId = bound.find((a) => a.enabled)?.id ?? bound[0]?.id ?? "";
 
-  const nonRelay = visibleAgents(state);
-  const relays = relayAgents(state);
   const agentOpts = [
     `<option value="" ${!currentAgentId ? "selected" : ""}>不指定（使用全局默认）</option>`,
-    ...nonRelay.map(
+    ...state.agents.map(
       (a) => `<option value="${escapeHtml(a.id)}" ${a.id === currentAgentId ? "selected" : ""}>${escapeHtml(a.id)}${a.enabled ? "" : "（已停用）"}</option>`
-    ),
-    ...relays.map(
-      (a) => `<option value="${escapeHtml(a.id)}" ${a.id === currentAgentId ? "selected" : ""}>[透明转发] ${escapeHtml(a.id)}</option>`
     ),
   ].join("");
 

@@ -34,26 +34,19 @@
   ],
   "agents": [
     {
-      "id": "agent_claude",
-      "kind": "claude_cli",
-      "command": "claude",
+      "id": "agent_miyu",
+      "kind": "acp",
+      "command": "miyu",
+      "args": ["acp"],
       "subos_name": "",
-      "persona_file": "config/personas/default.SOUL.md",
+      "persona_file": "",
+      "admin_url": "http://127.0.0.1:8300",
       "bind_channels": ["qq_deepsuki"],
       "enabled": true
     },
     {
-      "id": "agent_codex",
-      "kind": "codex_cli",
-      "command": "codex",
-      "subos_name": "",
-      "persona_file": "config/personas/default.SOUL.md",
-      "bind_channels": [],
-      "enabled": false
-    },
-    {
       "id": "agent_dsh",
-      "kind": "dsh_rpc",
+      "kind": "acp",
       "command": "dsh",
       "args": ["--profile", "acp"],
       "subos_name": "",
@@ -62,24 +55,30 @@
       "enabled": false
     },
     {
-      "id": "agent_miyu_forward",
-      "kind": "miyu_forward",
-      "command": "miyu",
+      "id": "agent_agy",
+      "kind": "acp",
+      "command": "agy",
+      "args": ["acp"],
       "subos_name": "",
       "persona_file": "",
-      "endpoint": "ws://127.0.0.1:8301/ws",
-      "access_token": "",
-      "self_id": "",
       "bind_channels": [],
       "enabled": false
     },
     {
-      "id": "agent_miyu_cli",
-      "kind": "miyu_cli",
-      "command": "miyu",
+      "id": "agent_claude",
+      "kind": "claude_cli",
+      "command": "claude",
       "subos_name": "",
-      "persona_file": "",
-      "persona_name": "",
+      "persona_file": "config/personas/default.SOUL.md",
+      "bind_channels": [],
+      "enabled": false
+    },
+    {
+      "id": "agent_codex",
+      "kind": "codex_cli",
+      "command": "codex",
+      "subos_name": "",
+      "persona_file": "config/personas/default.SOUL.md",
       "bind_channels": [],
       "enabled": false
     }

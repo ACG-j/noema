@@ -26,19 +26,19 @@ struct DecodedRpcLine {
     std::string error{};
 };
 
-std::expected<std::string, std::string> encode_dsh_initialize(std::int64_t id);
-std::expected<std::string, std::string> encode_dsh_session_new(std::int64_t id, std::string cwd);
-std::expected<std::string, std::string> encode_dsh_session_resume(
+std::expected<std::string, std::string> encode_acp_initialize(std::int64_t id);
+std::expected<std::string, std::string> encode_acp_session_new(std::int64_t id, std::string cwd);
+std::expected<std::string, std::string> encode_acp_session_resume(
     std::int64_t id,
     std::string session_id,
     std::string cwd);
-std::expected<std::string, std::string> encode_dsh_session_prompt(
+std::expected<std::string, std::string> encode_acp_session_prompt(
     std::int64_t id,
     std::string session_id,
     std::string prompt_text);
-std::optional<std::string> encode_dsh_permission_reply(const RpcId& req_id, std::string chosen_option);
-std::optional<std::string> encode_dsh_method_not_found(const RpcId& req_id, std::string_view method);
-DecodedRpcLine decode_dsh_rpc_line(std::string_view line);
+std::optional<std::string> encode_acp_permission_reply(const RpcId& req_id, std::string chosen_option);
+std::optional<std::string> encode_acp_method_not_found(const RpcId& req_id, std::string_view method);
+DecodedRpcLine decode_acp_rpc_line(std::string_view line);
 
 }  // namespace noema::agent::detail
 
@@ -51,27 +51,23 @@ bool id_matches(const std::optional<detail::RpcId>& id, std::int64_t expected) {
            std::get<std::int64_t>(*id) == expected;
 }
 
-class DshRpcDriver final : public Driver {
+class AcpDriver final : public Driver {
 public:
-    explicit DshRpcDriver(noema::model::AgentConfig config) : config_(std::move(config)) {}
+    explicit AcpDriver(noema::model::AgentConfig config) : config_(std::move(config)) {}
 
-    ~DshRpcDriver() override {
+    ~AcpDriver() override {
         std::scoped_lock lock{mutex_};
         reset_process_locked();
     }
 
-    std::string_view kind() const noexcept override { return "dsh_rpc"; }
+    std::string_view kind() const noexcept override { return "acp"; }
 
     noema::process::RunSpec build_command(const InvokeContext& ctx) const override {
         (void)ctx;
-        std::string bin = config_.command.empty() ? "dsh" : config_.command;
-        std::vector<std::string> args =
-            config_.args.empty() ? std::vector<std::string>{"--profile", "acp"} : config_.args;
-
         if (!config_.subos_name.empty()) {
-            return noema::subos::wrap_exec_spec(config_.subos_name, bin, args);
+            return noema::subos::wrap_exec_spec(config_.subos_name, config_.command, config_.args);
         }
-        return noema::process::RunSpec{.executable = std::move(bin), .args = std::move(args)};
+        return noema::process::RunSpec{.executable = config_.command, .args = config_.args};
     }
 
     std::expected<InvokeReply, std::string> invoke(const InvokeContext& ctx) override {
@@ -118,6 +114,9 @@ private:
     }
 
     std::expected<void, std::string> ensure_started_locked(const InvokeContext& ctx) {
+        if (config_.command.empty()) {
+            return std::unexpected("acp agent '" + config_.id + "' requires command (e.g. miyu, dsh, agy)");
+        }
         if (child_ && child_->running()) {
             return {};
         }
@@ -131,7 +130,7 @@ private:
 
         std::string ignored_chunks;
         auto req_id = next_id_++;
-        auto init_payload = detail::encode_dsh_initialize(req_id);
+        auto init_payload = detail::encode_acp_initialize(req_id);
         if (!init_payload) {
             reset_process_locked();
             return std::unexpected(init_payload.error());
@@ -159,9 +158,9 @@ private:
         if (!frame.id.has_value()) return;
         std::optional<std::string> reply;
         if (frame.method == "session/request_permission") {
-            reply = detail::encode_dsh_permission_reply(*frame.id, frame.permission_option);
+            reply = detail::encode_acp_permission_reply(*frame.id, frame.permission_option);
         } else {
-            reply = detail::encode_dsh_method_not_found(*frame.id, frame.method);
+            reply = detail::encode_acp_method_not_found(*frame.id, frame.method);
         }
         if (reply && child_) {
             (void)child_->write_line(*reply);
@@ -176,7 +175,7 @@ private:
         std::string_view watch_session_id,
         std::string& chunks_out) {
         if (!child_) {
-            return std::unexpected("dsh_rpc child process is not running");
+            return std::unexpected("acp child process is not running");
         }
         if (auto wr = child_->write_line(encoded_request); !wr) {
             reset_process_locked();
@@ -187,7 +186,7 @@ private:
         while (true) {
             auto now = std::chrono::steady_clock::now();
             if (now >= deadline) {
-                return std::unexpected("timed out waiting for dsh JSON-RPC response to " + std::string{method});
+                return std::unexpected("timed out waiting for ACP JSON-RPC response to " + std::string{method});
             }
             auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
             auto line = child_->read_stdout_line(rem);
@@ -203,7 +202,7 @@ private:
                 return std::unexpected(std::move(err));
             }
 
-            auto frame = detail::decode_dsh_rpc_line(*line);
+            auto frame = detail::decode_acp_rpc_line(*line);
             if (frame.kind == detail::RpcLineKind::server_request) {
                 handle_server_request_locked(frame);
                 continue;
@@ -233,7 +232,7 @@ private:
                 return std::pair{ctx.session_id, false};
             }
             auto resume_id = next_id_++;
-            auto resume_payload = detail::encode_dsh_session_resume(resume_id, ctx.session_id, cwd);
+            auto resume_payload = detail::encode_acp_session_resume(resume_id, ctx.session_id, cwd);
             if (!resume_payload) {
                 return std::unexpected(resume_payload.error());
             }
@@ -249,7 +248,7 @@ private:
         }
 
         auto new_id = next_id_++;
-        auto new_payload = detail::encode_dsh_session_new(new_id, cwd);
+        auto new_payload = detail::encode_acp_session_new(new_id, cwd);
         if (!new_payload) {
             return std::unexpected(new_payload.error());
         }
@@ -259,7 +258,7 @@ private:
             return std::unexpected(created.error());
         }
         if (created->session_id.empty()) {
-            return std::unexpected("dsh session/new response missing sessionId");
+            return std::unexpected("ACP session/new response missing sessionId");
         }
         active_sessions_.insert(created->session_id);
         return std::pair{std::move(created->session_id), true};
@@ -282,7 +281,7 @@ private:
         }
 
         auto prompt_id = next_id_++;
-        auto prompt_payload = detail::encode_dsh_session_prompt(prompt_id, session_id, std::move(prompt_text));
+        auto prompt_payload = detail::encode_acp_session_prompt(prompt_id, session_id, std::move(prompt_text));
         if (!prompt_payload) {
             return std::unexpected(prompt_payload.error());
         }
@@ -319,8 +318,8 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Driver> make_dsh_driver(noema::model::AgentConfig config) {
-    return std::make_unique<DshRpcDriver>(std::move(config));
+std::unique_ptr<Driver> make_acp_driver(noema::model::AgentConfig config) {
+    return std::make_unique<AcpDriver>(std::move(config));
 }
 
 }  // namespace noema::agent

@@ -30,7 +30,7 @@ for raw in sys.stdin:
 
     if method == "initialize":
         initialized = True
-        send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentInfo": {"name": "mock-dsh-acp"}}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentInfo": {"name": "mock-acp"}}})
     elif method == "session/new":
         if not initialized:
             send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "not initialized"}})
@@ -43,7 +43,7 @@ for raw in sys.stdin:
         sid = params.get("sessionId", "")
         if sid.startswith("acp_sess_"):
             active_sessions.add(sid)
-            send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {}})
         else:
             send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown session"}})
     elif method == "session/prompt":
@@ -157,42 +157,66 @@ UTest child_process_bidirectional_pipes{
         expect(ge(err_lines.size(), static_cast<std::size_t>(2)));
     }};
 
-UTest dsh_rpc_command_builder{"DshRpcDriver builds default ACP args and xlings subos wrapper", tag{"agent"}, [] {
-    auto d1 = noema::agent::make_dsh_driver(noema::model::AgentConfig{
-        .id = "dsh_default",
-        .kind = "dsh_rpc",
-        .command = "dsh",
-    });
-    auto spec1 = d1->build_command({});
-    expect(eq(spec1.executable, std::string{"dsh"}));
-    expect(fatal(spec1.args.size() == 2u));
-    expect(eq(spec1.args[0], std::string{"--profile"}));
-    expect(eq(spec1.args[1], std::string{"acp"}));
+UTest acp_command_builder_and_validation{
+    "AcpDriver requires explicit command and supports miyu/dsh/agy plus xlings subos wrapper",
+    tag{"agent"},
+    [] {
+        noema::agent::Registry reg;
+        auto empty_cmd = reg.register_from_config(noema::model::AgentConfig{
+            .id = "acp_empty",
+            .kind = "acp",
+        });
+        expect(!empty_cmd.has_value());
 
-    auto d2 = noema::agent::make_dsh_driver(noema::model::AgentConfig{
-        .id = "dsh_subos",
-        .kind = "dsh_rpc",
-        .command = "dsh",
-        .subos_name = "agent-dsh",
-    });
-    auto spec2 = d2->build_command({});
-    expect(eq(spec2.executable, std::string{"xlings"}));
-    expect(std::ranges::contains(spec2.args, std::string{"agent-dsh"}));
-    expect(std::ranges::contains(spec2.args, std::string{"acp"}));
-}};
+        auto miyu = noema::agent::make_acp_driver(noema::model::AgentConfig{
+            .id = "miyu",
+            .kind = "acp",
+            .command = "miyu",
+            .args = {"acp"},
+        });
+        auto s_miyu = miyu->build_command({});
+        expect(eq(s_miyu.executable, std::string{"miyu"}));
+        expect(fatal(s_miyu.args.size() == 1u));
+        expect(eq(s_miyu.args[0], std::string{"acp"}));
 
-UTest dsh_rpc_persistent_acp_session_and_recovery{
-    "DshRpcDriver persistent ACP JSON-RPC 2.0 session, permission auto-reply, respawn & Dispatcher E2E (isolated)",
+        auto dsh = noema::agent::make_acp_driver(noema::model::AgentConfig{
+            .id = "dsh_subos",
+            .kind = "acp",
+            .command = "dsh",
+            .args = {"--profile", "acp"},
+            .subos_name = "agent-dsh",
+        });
+        auto s_dsh = dsh->build_command({});
+        expect(eq(s_dsh.executable, std::string{"xlings"}));
+        expect(std::ranges::contains(s_dsh.args, std::string{"agent-dsh"}));
+        expect(std::ranges::contains(s_dsh.args, std::string{"dsh"}));
+        expect(std::ranges::contains(s_dsh.args, std::string{"--profile"}));
+        expect(std::ranges::contains(s_dsh.args, std::string{"acp"}));
+
+        auto agy = noema::agent::make_acp_driver(noema::model::AgentConfig{
+            .id = "agy",
+            .kind = "acp",
+            .command = "agy",
+            .args = {"acp"},
+        });
+        auto s_agy = agy->build_command({});
+        expect(eq(s_agy.executable, std::string{"agy"}));
+        expect(fatal(s_agy.args.size() == 1u));
+        expect(eq(s_agy.args[0], std::string{"acp"}));
+    }};
+
+UTest acp_persistent_session_and_recovery{
+    "AcpDriver persistent ACP JSON-RPC 2.0 session, permission auto-reply, respawn & Dispatcher E2E (isolated)",
     tag{"agent"},
     [] {
         noema::model::AppConfig cfg{
             .agents = {
                 noema::model::AgentConfig{
-                    .id = "dsh_mock",
-                    .kind = "dsh_rpc",
+                    .id = "acp_mock",
+                    .kind = "acp",
                     .command = "python3",
                     .args = {"-u", "-c", std::string{kMockAcpServerScript}},
-                    .bind_channels = {"qq_dsh"},
+                    .bind_channels = {"qq_acp"},
                     .enabled = true,
                 },
             },
@@ -202,7 +226,7 @@ UTest dsh_rpc_persistent_acp_session_and_recovery{
         noema::agent::Registry registry;
         expect(fatal(registry.register_from_config(cfg.agents[0]).has_value()));
 
-        auto* driver = registry.find("dsh_mock");
+        auto* driver = registry.find("acp_mock");
         expect(fatal(driver != nullptr));
 
         // Turn 1: new session + persona + permission request + thought filtering.
@@ -234,10 +258,9 @@ UTest dsh_rpc_persistent_acp_session_and_recovery{
         expect(r2->text.starts_with(pid_tag_1 + "|t=2|"));
         expect(!r2->text.contains("SOUL:be-brief"));
 
-        // Give the mock child a brief moment to complete exit(0) after flushing Turn 2.
         std::this_thread::sleep_for(std::chrono::milliseconds{40});
 
-        // Turn 3: driver detects exited child, respawns a new process, and resumes acp_sess_1 via session/resume.
+        // Turn 3: driver detects exited child, respawns a new process, and resumes acp_sess_1 (no sessionId echoed).
         auto r3 = driver->invoke(noema::agent::InvokeContext{
             .session_id = r1->session_id,
             .message = noema::model::IncomingMessage{.text = "after-restart"},
@@ -261,18 +284,18 @@ UTest dsh_rpc_persistent_acp_session_and_recovery{
         });
 
         auto dispatched = dispatcher.process_sync(noema::model::IncomingMessage{
-            .channel_id = "qq_dsh",
+            .channel_id = "qq_acp",
             .chat_id = "chat_900",
             .chat_type = "private",
             .text = "via-dispatcher",
         });
         expect(dispatched.error.empty()) << dispatched.error;
         expect(!dispatched.skipped);
-        expect(eq(dispatched.agent_id, std::string{"dsh_mock"}));
+        expect(eq(dispatched.agent_id, std::string{"acp_mock"}));
         expect(dispatched.reply_text.contains("via-dispatcher"));
         expect(eq(sent.size(), static_cast<std::size_t>(1)));
 
-        auto stored_sid = router.find_session("qq_dsh", "chat_900");
+        auto stored_sid = router.find_session("qq_acp", "chat_900");
         expect(fatal(stored_sid.has_value()));
         expect(eq(*stored_sid, dispatched.session_id));
     }};

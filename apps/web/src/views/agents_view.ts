@@ -1,11 +1,11 @@
 import { noemaApi, type AgentConfig } from "../api";
-import { agentCap, navigate, visibleAgents, type AppState } from "../store";
+import { agentCap, navigate, type AppState } from "../store";
 import { errorMessage, escapeHtml, externalLinkBtn } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
 export function renderAgentsView(state: AppState): string {
-  const kinds = state.capabilities.agent_kinds.filter((k) => !k.is_relay);
-  const agents = visibleAgents(state);
+  const kinds = state.capabilities.agent_kinds;
+  const agents = state.agents;
 
   const createForm = state.showCreateAgent
     ? `
@@ -15,21 +15,21 @@ export function renderAgentsView(state: AppState): string {
           <button type="button" class="btn-link" id="ag-create-cancel">取消</button>
         </div>
         <div class="fields-2">
-          <label><span>名称（ID）</span><input name="id" required placeholder="例如：claude" /></label>
+          <label><span>名称（ID）</span><input name="id" required placeholder="例如：miyu / dsh / agy" /></label>
           <label>
             <span>类型</span>
             <select name="kind" id="ag-kind-select">
               ${kinds.map((k) => `<option value="${escapeHtml(k.kind)}">${escapeHtml(k.label)}</option>`).join("")}
             </select>
           </label>
+          <label><span>命令路径</span><input name="command" placeholder="例如：miyu、dsh、agy" /></label>
+          <label><span>启动参数</span><input name="args" placeholder="例如：acp 或 --profile acp" /></label>
         </div>
         <p class="muted" id="ag-kind-desc">${escapeHtml(kinds[0]?.description ?? "")}</p>
         <details class="adv">
-          <summary>高级选项（命令、原厂面板地址、SubOS）</summary>
+          <summary>高级选项（原厂面板地址、SubOS）</summary>
           <div class="adv-inner">
-            <label><span>命令路径</span><input name="command" placeholder="留空使用默认" /></label>
             <label><span>原厂面板地址</span><input name="admin_url" placeholder="http://127.0.0.1:8300" /></label>
-            <label><span>Miyu 人设名（如支持）</span><input name="persona_name" placeholder="可选" /></label>
             <label><span>SubOS 名称</span><input name="subos_name" placeholder="留空宿主机运行" /></label>
           </div>
         </details>
@@ -106,12 +106,13 @@ export function bindAgentsView(root: HTMLElement, state: AppState, cb: ViewCb): 
     ev.preventDefault();
     const fd = new FormData(ev.currentTarget as HTMLFormElement);
     const id = String(fd.get("id") ?? "").trim();
+    const argsRaw = String(fd.get("args") ?? "").trim();
     const payload: Partial<AgentConfig> = {
       id,
-      kind: String(fd.get("kind") ?? "dsh_rpc"),
+      kind: String(fd.get("kind") ?? "acp"),
       command: String(fd.get("command") ?? "").trim(),
+      args: argsRaw ? argsRaw.split(/\s+/).filter(Boolean) : [],
       admin_url: String(fd.get("admin_url") ?? "").trim(),
-      persona_name: String(fd.get("persona_name") ?? "").trim(),
       subos_name: String(fd.get("subos_name") ?? "").trim(),
       enabled: fd.get("enabled") === "on",
     };

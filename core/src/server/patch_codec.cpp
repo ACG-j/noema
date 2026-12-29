@@ -108,11 +108,7 @@ std::expected<noema::model::AgentConfig, std::string> patch_agent_json(
         !apply_string(obj, "command", out.command) ||
         !apply_string_vec(obj, "args", out.args) ||
         !apply_string(obj, "subos_name", out.subos_name) ||
-        !apply_string(obj, "endpoint", out.endpoint) ||
-        !apply_string(obj, "access_token", out.access_token) ||
-        !apply_string(obj, "self_id", out.self_id) ||
         !apply_string(obj, "persona_file", out.persona_file) ||
-        !apply_string(obj, "persona_name", out.persona_name) ||
         !apply_string(obj, "admin_url", out.admin_url) ||
         !apply_string_vec(obj, "bind_channels", out.bind_channels) ||
         !apply_bool(obj, "enabled", out.enabled)) {

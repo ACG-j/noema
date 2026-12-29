@@ -166,15 +166,15 @@ std::expected<std::string, std::string> encode_request(std::int64_t id, std::str
 
 }  // namespace
 
-std::expected<std::string, std::string> encode_dsh_initialize(std::int64_t id) {
+std::expected<std::string, std::string> encode_acp_initialize(std::int64_t id) {
     return encode_request(id, "initialize", InitializeParams{});
 }
 
-std::expected<std::string, std::string> encode_dsh_session_new(std::int64_t id, std::string cwd) {
+std::expected<std::string, std::string> encode_acp_session_new(std::int64_t id, std::string cwd) {
     return encode_request(id, "session/new", SessionNewParams{.cwd = std::move(cwd)});
 }
 
-std::expected<std::string, std::string> encode_dsh_session_resume(
+std::expected<std::string, std::string> encode_acp_session_resume(
     std::int64_t id,
     std::string session_id,
     std::string cwd) {
@@ -182,7 +182,7 @@ std::expected<std::string, std::string> encode_dsh_session_resume(
         id, "session/resume", SessionResumeParams{.sessionId = std::move(session_id), .cwd = std::move(cwd)});
 }
 
-std::expected<std::string, std::string> encode_dsh_session_prompt(
+std::expected<std::string, std::string> encode_acp_session_prompt(
     std::int64_t id,
     std::string session_id,
     std::string prompt_text) {
@@ -195,7 +195,7 @@ std::expected<std::string, std::string> encode_dsh_session_prompt(
         });
 }
 
-std::optional<std::string> encode_dsh_permission_reply(const RpcId& req_id, std::string chosen_option) {
+std::optional<std::string> encode_acp_permission_reply(const RpcId& req_id, std::string chosen_option) {
     if (!chosen_option.empty()) {
         RpcResultResponse<PermissionResultSelected> resp{
             .id = req_id,
@@ -209,7 +209,7 @@ std::optional<std::string> encode_dsh_permission_reply(const RpcId& req_id, std:
     return std::nullopt;
 }
 
-std::optional<std::string> encode_dsh_method_not_found(const RpcId& req_id, std::string_view method) {
+std::optional<std::string> encode_acp_method_not_found(const RpcId& req_id, std::string_view method) {
     RpcErrorResponse err{
         .id = req_id,
         .error = {.code = -32601, .message = "unsupported client method: " + std::string{method}},
@@ -218,7 +218,7 @@ std::optional<std::string> encode_dsh_method_not_found(const RpcId& req_id, std:
     return std::nullopt;
 }
 
-DecodedRpcLine decode_dsh_rpc_line(std::string_view line) {
+DecodedRpcLine decode_acp_rpc_line(std::string_view line) {
     DecodedRpcLine out{};
     if (line.empty() || line.front() != '{') {
         return out;
