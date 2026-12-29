@@ -10,7 +10,7 @@ std::vector<noema::model::AgentCapabilitiesView> all_agent_capabilities() {
         {
             .kind = "acp",
             .label = "ACP 通用助手",
-            .description = "通过标准 ACP（stdio JSON-RPC 2.0）常驻连接任意兼容工具，如 miyu acp、dsh --profile acp、agy acp",
+            .description = "通过标准 ACP（stdio JSON-RPC 2.0）常驻连接任意兼容工具，如 dsh --profile acp、agy acp",
             .supports_persona_file = true,
             .uses_command = true,
         },
@@ -47,7 +47,7 @@ std::expected<void, std::string> Registry::register_from_config(const noema::mod
     std::unique_ptr<Driver> driver;
     if (config.kind == "acp") {
         if (config.command.empty()) {
-            return std::unexpected("acp agent '" + config.id + "' requires command (e.g. miyu, dsh, agy)");
+            return std::unexpected("acp agent '" + config.id + "' requires command (e.g. dsh, agy)");
         }
         driver = make_acp_driver(config);
     } else if (config.kind == "claude_cli") {

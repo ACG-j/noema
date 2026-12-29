@@ -15,14 +15,14 @@ export function renderAgentsView(state: AppState): string {
           <button type="button" class="btn-link" id="ag-create-cancel">取消</button>
         </div>
         <div class="fields-2">
-          <label><span>名称（ID）</span><input name="id" required placeholder="例如：miyu / dsh / agy" /></label>
+          <label><span>名称（ID）</span><input name="id" required placeholder="例如：dsh / agy" /></label>
           <label>
             <span>类型</span>
             <select name="kind" id="ag-kind-select">
               ${kinds.map((k) => `<option value="${escapeHtml(k.kind)}">${escapeHtml(k.label)}</option>`).join("")}
             </select>
           </label>
-          <label><span>命令路径</span><input name="command" placeholder="例如：miyu、dsh、agy" /></label>
+          <label><span>命令路径</span><input name="command" placeholder="例如：dsh、agy" /></label>
           <label><span>启动参数</span><input name="args" placeholder="例如：acp 或 --profile acp" /></label>
         </div>
         <p class="muted" id="ag-kind-desc">${escapeHtml(kinds[0]?.description ?? "")}</p>

@@ -12,7 +12,7 @@
 
 - **通道无关架构（Channel-Agnostic Core）**：核心数据模型、会话路由与 RESTful API 统一围绕 `channel` / `agent` / `binding` / `session` / `persona` 建模。首个落地通道为 **NT QQ（OneBot v11：`DeepSukiQQNT` / `NapCat` 方言）**，基于 `Boost.Beast` 异步 WebSocket + OpenSSL 3.5（`mcpplibs.mwrap.openssl` 内存 BIO，`ws://` 与 `wss://` TLS 证书/主机名校验）实现消息段/CQ 码解析、原始帧透传、鉴权头注入、发送队列与指数退避重连，后续扩展 Telegram / Discord / Matrix 无需改动主干。
 - **多 AI Agent 驱动与通用 ACP 接入**：统一驱动注册表（`noema.agent`），内置 `acp`、`claude_cli`、`codex_cli` 驱动：
-  - **通用常驻 ACP JSON-RPC 驱动（`acp`）**：基于 `noema.process::ChildProcess` 常驻双向 stdio 管道启动任意兼容 ACP（Agent Client Protocol）的工具（如 `miyu acp`、`dsh --profile acp`、`agy acp`），支持 `initialize` / `session/new` / `session/resume` / `session/prompt`、流式聚合 `agent_message_chunk`、自动应答 `session/request_permission` 与断线拉起恢复。
+  - **通用常驻 ACP JSON-RPC 驱动（`acp`）**：基于 `noema.process::ChildProcess` 常驻双向 stdio 管道启动任意兼容 ACP（Agent Client Protocol）的工具（如 `dsh --profile acp`、`agy acp`），支持 `initialize` / `session/new` / `session/resume` / `session/prompt`、流式聚合 `agent_message_chunk`、自动应答 `session/request_permission` 与断线拉起恢复。
   - **CLI 驱动（`claude_cli` / `codex_cli`）**：自动解析 Claude JSON 与 Codex JSONL 输出，提取回复文本与真实 `session_id` / `thread_id` 实现多轮上下文续接，并支持人设注入与 `xlings subos exec` 沙箱化执行。
 - **异步消息调度闭环与防炸群护栏（`noema.runtime`）**：内置工作线程池并按 `(channel_id, chat_id)` 分配独立 `strand`，保证同一会话严格有序、不同会话并发执行；支持按通道配置群/用户白名单（`allow_groups` / `allow_users`）、`@bot` 要求（`require_mention_in_group`）、触发前缀（`trigger_prefixes`）、聊天内 `/new` 与 `/status` 指令、UTF-8 安全的长回复段落自动分段（`max_reply_chars`）及可控的异常回传（`reply_on_error`）。
 - **模块化 CLI（`mcpplibs.cmdline`）**：采用纯 C++23/26 模块库 `mcpplibs.cmdline@0.7.0`，提供紧凑版式帮助输出、类型校验选项与子命令分发，同时原生兼容 Linux 与 OpenKAL 双架构构建。
@@ -42,7 +42,7 @@ flowchart LR
     end
 
     subgraph Agents["AI Agent Backends"]
-        ACP["Generic ACP<br/>(miyu / dsh / agy)"]
+        ACP["Generic ACP<br/>(dsh / agy)"]
         CL["Claude Code CLI (JSON)"]
         CX["Codex CLI (JSONL)"]
     end
@@ -178,21 +178,12 @@ mcpp run -- serve -c config/noema.json --port 8787 --workers 2
 ```json
 [
   {
-    "id": "miyu",
-    "kind": "acp",
-    "command": "miyu",
-    "args": ["acp"],
-    "admin_url": "http://127.0.0.1:8300",
-    "bind_channels": ["qq_deepsuki"],
-    "enabled": true
-  },
-  {
     "id": "dsh",
     "kind": "acp",
     "command": "dsh",
     "args": ["--profile", "acp"],
-    "bind_channels": [],
-    "enabled": false
+    "bind_channels": ["qq_deepsuki"],
+    "enabled": true
   },
   {
     "id": "agy",

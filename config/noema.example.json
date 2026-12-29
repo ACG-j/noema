@@ -34,25 +34,14 @@
   ],
   "agents": [
     {
-      "id": "agent_miyu",
-      "kind": "acp",
-      "command": "miyu",
-      "args": ["acp"],
-      "subos_name": "",
-      "persona_file": "",
-      "admin_url": "http://127.0.0.1:8300",
-      "bind_channels": ["qq_deepsuki"],
-      "enabled": true
-    },
-    {
       "id": "agent_dsh",
       "kind": "acp",
       "command": "dsh",
       "args": ["--profile", "acp"],
       "subos_name": "",
       "persona_file": "config/personas/default.SOUL.md",
-      "bind_channels": [],
-      "enabled": false
+      "bind_channels": ["qq_deepsuki"],
+      "enabled": true
     },
     {
       "id": "agent_agy",

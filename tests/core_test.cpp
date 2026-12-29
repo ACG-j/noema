@@ -181,7 +181,7 @@ UTest capabilities_and_persona_guard{
     [] {
         noema::model::AppConfig cfg{
             .agents = {
-                {.id = "ag_acp", .kind = "acp", .command = "miyu", .args = {"acp"}, .enabled = true},
+                {.id = "ag_acp", .kind = "acp", .command = "dsh", .args = {"--profile", "acp"}, .enabled = true},
                 {.id = "ag_unknown", .kind = "legacy_custom", .enabled = true},
             },
         };

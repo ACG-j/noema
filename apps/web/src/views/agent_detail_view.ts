@@ -17,7 +17,7 @@ function renderSettingsTab(ag: AgentConfig, cap: AgentCapabilities | undefined):
       <h2>基本设置</h2>
       <div class="fields-2">
         ${cap?.uses_command ? `
-          <label><span>可执行命令</span><input name="command" value="${escapeHtml(ag.command)}" placeholder="例如：miyu、dsh、agy" /></label>
+          <label><span>可执行命令</span><input name="command" value="${escapeHtml(ag.command)}" placeholder="例如：dsh、agy" /></label>
           <label><span>启动参数</span><input name="args" value="${escapeHtml(ag.args.join(" "))}" placeholder="例如：acp 或 --profile acp" /></label>` : ""}
         <label class="span-2">
           <span>原厂面板地址（可选）</span>

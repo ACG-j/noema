@@ -158,7 +158,7 @@ UTest child_process_bidirectional_pipes{
     }};
 
 UTest acp_command_builder_and_validation{
-    "AcpDriver requires explicit command and supports miyu/dsh/agy plus xlings subos wrapper",
+    "AcpDriver requires explicit command and supports dsh/agy plus xlings subos wrapper",
     tag{"agent"},
     [] {
         noema::agent::Registry reg;
@@ -167,17 +167,6 @@ UTest acp_command_builder_and_validation{
             .kind = "acp",
         });
         expect(!empty_cmd.has_value());
-
-        auto miyu = noema::agent::make_acp_driver(noema::model::AgentConfig{
-            .id = "miyu",
-            .kind = "acp",
-            .command = "miyu",
-            .args = {"acp"},
-        });
-        auto s_miyu = miyu->build_command({});
-        expect(eq(s_miyu.executable, std::string{"miyu"}));
-        expect(fatal(s_miyu.args.size() == 1u));
-        expect(eq(s_miyu.args[0], std::string{"acp"}));
 
         auto dsh = noema::agent::make_acp_driver(noema::model::AgentConfig{
             .id = "dsh_subos",

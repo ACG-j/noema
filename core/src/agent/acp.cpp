@@ -115,7 +115,7 @@ private:
 
     std::expected<void, std::string> ensure_started_locked(const InvokeContext& ctx) {
         if (config_.command.empty()) {
-            return std::unexpected("acp agent '" + config_.id + "' requires command (e.g. miyu, dsh, agy)");
+            return std::unexpected("acp agent '" + config_.id + "' requires command (e.g. dsh, agy)");
         }
         if (child_ && child_->running()) {
             return {};
