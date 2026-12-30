@@ -391,11 +391,15 @@ std::expected<std::string, std::string> to_json(const std::vector<LogEntry>& ent
 std::expected<std::string, std::string> to_json(const std::vector<ManagedServiceConfig>& services);
 std::expected<std::string, std::string> to_json(const ManagedServiceState& state);
 std::expected<std::string, std::string> to_json(const std::vector<ManagedServiceState>& states);
+std::expected<std::vector<ManagedServiceState>, std::string> parse_service_states_json(std::string_view json_text);
 std::expected<CreateServiceRequest, std::string> parse_create_service_json(std::string_view json_text);
 std::expected<ServiceBindingRequest, std::string> parse_service_binding_json(std::string_view json_text);
+std::expected<std::string, std::string> to_json(const ServiceBindingRequest& req);
 std::expected<std::string, std::string> to_json(const ServiceBindingResponse& resp);
 std::expected<std::string, std::string> to_json(const ServiceLogsResponse& logs);
+std::expected<ServiceLogsResponse, std::string> parse_service_logs_json(std::string_view json_text);
 std::expected<std::string, std::string> to_json(const SetupProbe& probe);
+std::expected<SetupProbe, std::string> parse_setup_probe_json(std::string_view json_text);
 std::expected<SetupApplyRequest, std::string> parse_setup_apply_json(std::string_view json_text);
 std::expected<std::string, std::string> to_json(const SetupJobStatus& status);
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot);
@@ -403,5 +407,11 @@ std::expected<std::string, std::string> to_json(const SettingsSnapshot& snapshot
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const IncomingMessage& msg);
 std::expected<IncomingMessage, std::string> parse_incoming_json(std::string_view json_text);
+
+[[nodiscard]] std::filesystem::path default_user_config_path();
+[[nodiscard]] std::filesystem::path default_user_state_dir();
+[[nodiscard]] std::filesystem::path detect_web_dist_dir(std::string_view argv0 = {});
+[[nodiscard]] std::filesystem::path resolve_config_path(std::string_view explicit_path = {});
+[[nodiscard]] AppConfig make_default_config(std::string_view argv0 = {});
 
 }  // namespace noema::model

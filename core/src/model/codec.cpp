@@ -192,12 +192,20 @@ std::expected<std::string, std::string> to_json(const std::vector<ManagedService
     return encode_pretty(states);
 }
 
+std::expected<std::vector<ManagedServiceState>, std::string> parse_service_states_json(std::string_view json_text) {
+    return decode_json<std::vector<ManagedServiceState>>(json_text);
+}
+
 std::expected<CreateServiceRequest, std::string> parse_create_service_json(std::string_view json_text) {
     return decode_json<CreateServiceRequest>(json_text);
 }
 
 std::expected<ServiceBindingRequest, std::string> parse_service_binding_json(std::string_view json_text) {
     return decode_json<ServiceBindingRequest>(json_text);
+}
+
+std::expected<std::string, std::string> to_json(const ServiceBindingRequest& req) {
+    return encode_pretty(req);
 }
 
 std::expected<std::string, std::string> to_json(const ServiceBindingResponse& resp) {
@@ -208,8 +216,16 @@ std::expected<std::string, std::string> to_json(const ServiceLogsResponse& logs)
     return encode_pretty(logs);
 }
 
+std::expected<ServiceLogsResponse, std::string> parse_service_logs_json(std::string_view json_text) {
+    return decode_json<ServiceLogsResponse>(json_text);
+}
+
 std::expected<std::string, std::string> to_json(const SetupProbe& probe) {
     return encode_pretty(probe);
+}
+
+std::expected<SetupProbe, std::string> parse_setup_probe_json(std::string_view json_text) {
+    return decode_json<SetupProbe>(json_text);
 }
 
 std::expected<SetupApplyRequest, std::string> parse_setup_apply_json(std::string_view json_text) {
