@@ -4,6 +4,8 @@ import std;
 
 export namespace noema::model {
 
+inline constexpr std::string_view kVersion = "0.0.1-rc2";
+
 struct ChannelConfig {
     std::string id{};
     std::string protocol{"onebot_v11"};
@@ -226,6 +228,7 @@ struct ComponentVersionInfo {
     bool can_auto_update{false};
     std::string update_hint{};
     std::string release_url{};
+    std::string release_notes{};
     std::string error{};
 };
 
@@ -378,7 +381,7 @@ struct SettingsSnapshot {
 
 struct StatusSnapshot {
     std::string service{"noema"};
-    std::string version{"0.0.1-rc2"};
+    std::string version{std::string{kVersion}};
     std::string listen_host{};
     std::uint16_t listen_port{0};
     std::size_t channel_count{0};

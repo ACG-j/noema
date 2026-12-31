@@ -318,7 +318,8 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
     const auto& resource = segs[2];
     if (resource == "health" && segs.size() == 3) {
         if (request.method != "GET") return error_response(405, "method_not_allowed");
-        return json_response(200, R"({"ok":true,"service":"noema","version":"0.0.1-rc2"})");
+        return json_response(200, std::string{R"({"ok":true,"service":"noema","version":")"} +
+                                      std::string{noema::model::kVersion} + R"("})");
     }
     if (!is_authorized(request, match.query)) {
         return error_response(401, "unauthorized", "valid Bearer token or ?token= required");

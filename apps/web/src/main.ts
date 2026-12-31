@@ -13,6 +13,8 @@ import { bindAgentDetailView, renderAgentDetailView } from "./views/agent_detail
 import { bindLogsView, renderLogsView } from "./views/logs_view";
 import { bindSettingsView, renderSettingsView } from "./views/settings_view";
 
+declare const __APP_VERSION__: string;
+
 const root = document.querySelector<HTMLDivElement>("#app")!;
 const state: AppState = createInitialState();
 
@@ -296,7 +298,7 @@ function render(): void {
           <button type="button" class="nav-btn ${isActive("settings") ? "active" : ""}" data-nav="settings">${ICONS.settings}<span>设置</span></button>
         </nav>
         <div class="side-foot">
-          <span class="side-ver">v${escapeHtml(state.status?.version ?? "0.0.1-rc2")}</span>
+          <span class="side-ver">v${escapeHtml(state.status?.version ?? __APP_VERSION__)}</span>
           <button type="button" class="btn-link" id="global-refresh">${ICONS.refresh}<span>刷新</span></button>
         </div>
       </aside>

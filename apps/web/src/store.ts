@@ -57,6 +57,7 @@ export interface AppState {
   versions: ComponentVersionInfo[];
   versionsLoading: boolean;
   versionBusyId: string | null;
+  versionNotesOpenId: string | null;
   setupProbe: SetupProbe | null;
   setupJob: SetupJobStatus | null;
   setupAgentChoice: string;
@@ -115,6 +116,7 @@ export function createInitialState(): AppState {
     versions: [],
     versionsLoading: false,
     versionBusyId: null,
+    versionNotesOpenId: null,
     setupProbe: null,
     setupJob: null,
     setupAgentChoice: "miyu",

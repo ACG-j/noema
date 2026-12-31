@@ -277,6 +277,7 @@ export interface ComponentVersionInfo {
   can_auto_update: boolean;
   update_hint: string;
   release_url: string;
+  release_notes: string;
   error: string;
 }
 

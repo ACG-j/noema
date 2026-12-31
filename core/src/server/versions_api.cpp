@@ -121,6 +121,9 @@ XlingsDeepsukiDetail parse_xlings_deepsuki_info(std::string_view text) {
 struct GhLatestRelease {
     std::optional<std::string> tag_name{};
     std::optional<std::string> html_url{};
+    std::optional<std::string> body{};
+    std::optional<bool> prerelease{};
+    std::optional<bool> draft{};
 };
 
 struct ImStatusPeerVersion {
@@ -182,12 +185,24 @@ std::int64_t now_ms_va() {
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
-std::expected<detail::GhLatestRelease, std::string> fetch_github_latest(std::string_view repo) {
+std::string cap_notes(std::string_view raw, std::size_t max_bytes = 4000) {
+    auto s = detail::trim_pv(raw);
+    if (s.size() <= max_bytes) return s;
+    std::size_t cut = max_bytes;
+    while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;
+    s.resize(cut);
+    s += "\n…（已截断，完整内容请点发布页）";
+    return s;
+}
+
+std::expected<detail::GhLatestRelease, std::string> fetch_github_release(std::string_view repo, bool include_prerelease = false) {
     auto curl = detail::find_host_binary("curl");
     if (curl.empty()) {
         return std::unexpected("未找到 curl，无法查询 GitHub 最新版本");
     }
-    std::string url = "https://api.github.com/repos/" + std::string{repo} + "/releases/latest";
+    std::string url = include_prerelease
+                          ? ("https://api.github.com/repos/" + std::string{repo} + "/releases?per_page=10")
+                          : ("https://api.github.com/repos/" + std::string{repo} + "/releases/latest");
     auto res = noema::process::run_capture({
         .executable = curl,
         .args = {"-fsSL", "--max-time", "8",
@@ -199,12 +214,28 @@ std::expected<detail::GhLatestRelease, std::string> fetch_github_latest(std::str
     if (res->exit_code != 0) {
         return std::unexpected(detail::trim_pv(res->stderr_text.empty() ? res->stdout_text : res->stderr_text));
     }
-    detail::GhLatestRelease rel{};
     constexpr auto kOpts = glz::opts{.error_on_unknown_keys = false};
+    if (include_prerelease) {
+        std::vector<detail::GhLatestRelease> list;
+        if (glz::read<kOpts>(list, res->stdout_text)) {
+            return std::unexpected("无法解析 GitHub Releases 列表");
+        }
+        for (auto& item : list) {
+            if (!item.draft.value_or(false) && item.tag_name && !item.tag_name->empty()) {
+                return std::move(item);
+            }
+        }
+        return std::unexpected("未找到可用的 GitHub Release");
+    }
+    detail::GhLatestRelease rel{};
     if (glz::read<kOpts>(rel, res->stdout_text)) {
         return std::unexpected("无法解析 GitHub Release 响应");
     }
     return rel;
+}
+
+std::expected<detail::GhLatestRelease, std::string> fetch_github_latest(std::string_view repo) {
+    return fetch_github_release(repo, false);
 }
 
 std::pair<std::string, std::string> find_miyu_target(const noema::model::AppConfig& cfg) {
@@ -291,13 +322,14 @@ noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppCon
             }
         }
     }
-    if (info.latest_version.empty()) {
-        if (auto gh = fetch_github_latest("miyu-agent/miyu"); gh && gh->tag_name) {
+    if (auto gh = fetch_github_latest("miyu-agent/miyu"); gh && gh->tag_name) {
+        if (info.latest_version.empty()) {
             info.latest_version = strip_leading_v(*gh->tag_name);
-            if (gh->html_url) info.release_url = *gh->html_url;
-        } else if (!gh) {
-            info.error = gh.error();
         }
+        if (gh->html_url) info.release_url = *gh->html_url;
+        if (gh->body) info.release_notes = cap_notes(*gh->body);
+    } else if (!gh && info.latest_version.empty()) {
+        info.error = gh.error();
     }
     if (info.installed && !info.current_version.empty() && !info.latest_version.empty()) {
         info.update_available = detail::compare_versions(info.latest_version, info.current_version) > 0;
@@ -338,6 +370,7 @@ noema::model::ComponentVersionInfo probe_deepsuki_version(bool refresh_index) {
     if (auto gh = fetch_github_latest("xiaojiang233/DeepSukiQQNT"); gh && gh->tag_name) {
         info.latest_version = strip_leading_v(*gh->tag_name);
         if (gh->html_url) info.release_url = *gh->html_url;
+        if (gh->body) info.release_notes = cap_notes(*gh->body);
     } else {
         if (!info.index_version.empty()) {
             info.latest_version = info.index_version;
@@ -363,6 +396,51 @@ noema::model::ComponentVersionInfo probe_deepsuki_version(bool refresh_index) {
     return info;
 }
 
+noema::model::ComponentVersionInfo probe_noema_version(bool refresh_index) {
+    noema::model::ComponentVersionInfo info{
+        .id = "noema",
+        .label = "Noema",
+        .source = "source",
+        .installed = true,
+        .current_version = std::string{noema::model::kVersion},
+        .release_url = "https://github.com/ACG-j/noema/releases",
+    };
+    auto xlings = noema::subos::resolve_xlings_bin("xlings");
+    if (noema::process::find_executable(xlings).has_value()) {
+        if (refresh_index) {
+            (void)noema::process::run_capture({.executable = xlings, .args = {"update"}});
+        }
+        auto raw = noema::process::run_capture({.executable = xlings, .args = {"info", "acg-j:noema"}});
+        if (raw && raw->exit_code == 0) {
+            auto parsed = detail::parse_xlings_deepsuki_info(raw->stdout_text);
+            info.index_version = strip_leading_v(parsed.index_version);
+            if (parsed.installed) {
+                info.source = "xlings";
+                info.can_auto_update = true;
+            }
+        }
+    }
+    bool include_pre = info.current_version.find('-') != std::string::npos;
+    if (auto gh = fetch_github_release("ACG-j/noema", include_pre); gh && gh->tag_name) {
+        info.latest_version = strip_leading_v(*gh->tag_name);
+        if (gh->html_url) info.release_url = *gh->html_url;
+        if (gh->body) info.release_notes = cap_notes(*gh->body);
+    } else {
+        if (!info.index_version.empty()) info.latest_version = info.index_version;
+        if (!gh) info.error = gh.error();
+    }
+    if (!info.current_version.empty() && !info.latest_version.empty()) {
+        info.update_available = detail::compare_versions(info.latest_version, info.current_version) > 0;
+    }
+    if (!info.can_auto_update) {
+        info.update_hint = "源码或本地部署，请拉取更新或从 Release 下载";
+    } else if (!info.index_version.empty() && !info.latest_version.empty() &&
+               detail::compare_versions(info.latest_version, info.index_version) > 0) {
+        info.update_hint = "xlings 索引当前为 " + info.index_version + "，更新前会先刷新索引";
+    }
+    return info;
+}
+
 }  // namespace
 
 HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, const RouteMatch& match) {
@@ -378,7 +456,11 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
             cfg_copy = config_;
         }
         noema::model::VersionsSnapshot snap{
-            .components = {probe_miyu_version(cfg_copy), probe_deepsuki_version(refresh)},
+            .components = {
+                probe_noema_version(refresh),
+                probe_miyu_version(cfg_copy),
+                probe_deepsuki_version(refresh),
+            },
             .checked_at_ms = now_ms_va(),
         };
         auto encoded = noema::model::to_json(snap);
@@ -389,8 +471,8 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
     if (segs.size() == 5 && segs[4] == "update") {
         if (request.method != "POST") return va_error(405, "method_not_allowed");
         const auto& id = segs[3];
-        if (id != "miyu" && id != "deepsuki") {
-            return va_error(404, "unknown_component", "supported components: miyu, deepsuki");
+        if (id != "noema" && id != "miyu" && id != "deepsuki") {
+            return va_error(404, "unknown_component", "supported components: noema, miyu, deepsuki");
         }
         auto req = noema::model::parse_version_update_json(request.body.empty() ? "{}" : request.body);
         if (!req) return va_error(400, "invalid_request", req.error());
@@ -402,7 +484,28 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
         }
 
         noema::model::VersionUpdateResult result{.id = id};
-        if (id == "miyu") {
+        if (id == "noema") {
+            auto before = probe_noema_version(false);
+            result.before_version = before.current_version;
+            if (!before.can_auto_update) {
+                return va_error(400, "external_install", before.update_hint);
+            }
+            auto xlings = noema::subos::resolve_xlings_bin("xlings");
+            if (req->refresh_index) {
+                (void)noema::process::run_capture({.executable = xlings, .args = {"update"}});
+            }
+            auto inst = noema::process::run_capture({.executable = xlings, .args = {"install", "acg-j:noema", "--yes"}});
+            if (!inst || inst->exit_code != 0) {
+                result.error = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
+                log("error", "versions", "noema update failed: " + result.error);
+                auto encoded = noema::model::to_json(result);
+                return encoded ? va_json(500, std::move(*encoded)) : va_error(500, "update_failed", result.error);
+            }
+            result.output = detail::trim_pv(inst->stdout_text);
+            result.after_version = probe_noema_version(false).index_version;
+            result.ok = true;
+            log("info", "versions", "noema updated: " + result.before_version + " -> " + result.after_version);
+        } else if (id == "miyu") {
             auto before = probe_miyu_version(cfg_copy);
             result.before_version = before.current_version;
             if (!before.installed) {

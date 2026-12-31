@@ -176,10 +176,23 @@ export function renderServicesView(state: AppState): string {
                   ${v.id === "miyu" && v.installed && v.can_auto_update
                     ? `<button type="button" class="btn btn-ghost btn-sm" data-version-update="miyu" data-upgrade-plugins="1" ${busy ? "disabled" : ""}>更新插件</button>`
                     : ""}
+                  ${v.release_notes ? `<button type="button" class="btn btn-ghost btn-sm" data-version-notes="${escapeHtml(v.id)}">${state.versionNotesOpenId === v.id ? "收起日志" : "更新日志"}</button>` : ""}
                   ${v.release_url ? externalLinkBtn(v.release_url, "发布页") : ""}
                 </div>
               </div>`;
-          }).join("")}</div>`
+          }).join("")}</div>
+          ${(() => {
+            const opened = state.versions.find((v) => v.id === state.versionNotesOpenId && v.release_notes);
+            if (!opened) return "";
+            return `
+              <div class="panel" style="margin-top:10px">
+                <div class="section-head" style="margin-bottom:6px">
+                  <div class="section-title"><h2>${escapeHtml(opened.label)} ${escapeHtml(opened.latest_version ? `v${opened.latest_version}` : "")} 更新日志</h2></div>
+                  <button type="button" class="btn-link" id="version-notes-close">收起</button>
+                </div>
+                <pre class="log-pre" style="margin:0;max-height:260px">${escapeHtml(opened.release_notes)}</pre>
+              </div>`;
+          })()}`
         : `<div class="panel"><span class="muted">${state.versionsLoading ? "正在检测版本…" : "点击右上角检查更新"}</span></div>`}
     </section>
 
@@ -215,6 +228,17 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb,
 
   root.querySelector<HTMLButtonElement>("#versions-check-btn")?.addEventListener("click", () => {
     if (onCheckVersions) onCheckVersions(true);
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-version-notes]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.versionNotes!;
+      state.versionNotesOpenId = state.versionNotesOpenId === id ? null : id;
+      cb.onRerender();
+    });
+  });
+  root.querySelector<HTMLButtonElement>("#version-notes-close")?.addEventListener("click", () => {
+    state.versionNotesOpenId = null;
+    cb.onRerender();
   });
   root.querySelectorAll<HTMLButtonElement>("[data-version-update]").forEach((btn) => {
     btn.addEventListener("click", () => {

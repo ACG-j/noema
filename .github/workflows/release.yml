@@ -31,7 +31,7 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Verify tag matches package versions
+      - name: Parse release tag version
         id: meta
         shell: bash
         env:
@@ -44,18 +44,6 @@ jobs:
             exit 1
           fi
           version="${BASH_REMATCH[1]}"
-          python3 - "$version" <<'PY'
-          import json, sys, tomllib
-          expected = sys.argv[1]
-          with open("mcpp.toml", "rb") as f:
-              mcpp_ver = tomllib.load(f)["package"]["version"]
-          with open("apps/web/package.json", "r", encoding="utf-8") as f:
-              web_ver = json.load(f)["version"]
-          if mcpp_ver != expected:
-              sys.exit(f"mcpp.toml version '{mcpp_ver}' != tag version '{expected}'")
-          if web_ver != expected:
-              sys.exit(f"apps/web/package.json version '{web_ver}' != tag version '{expected}'")
-          PY
           prerelease="false"
           if [[ "$version" == *-* ]]; then
             prerelease="true"
@@ -92,6 +80,10 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.tag }}
 
+      - name: Stamp version from tag
+        working-directory: .
+        run: python3 scripts/set_version.py "${{ needs.verify.outputs.version }}"
+
       - uses: pnpm/action-setup@v6
         with:
           version: 12
@@ -126,6 +118,9 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.tag }}
 
+      - name: Stamp version from tag
+        run: python3 scripts/set_version.py "${{ needs.verify.outputs.version }}"
+
       - uses: mcpp-community/setup-mcpp@v1
         with:
           mirror: GLOBAL
@@ -146,6 +141,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Stamp version from tag
+        run: python3 scripts/set_version.py "${{ needs.verify.outputs.version }}"
 
       - name: Resolve xlings and mcpp versions
         id: versions
@@ -224,6 +222,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.verify.outputs.tag }}
+          fetch-depth: 0
 
       - name: Download Web dist artifact
         uses: actions/download-artifact@v8
@@ -256,27 +255,18 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
-          label="release"
           extra=()
           if [ "$PRERELEASE" = "true" ]; then
-            label="pre-release"
             extra+=(--prerelease)
           fi
-          cat > release-notes.md <<EOF
-          Noema ${VERSION} ${label} (dual-arch OpenKAL .okb bundle: x86_64 + aarch64, plus prebuilt Web UI).
-
-          Assets:
-          - \`noema-openkal.tar.gz\`: contains \`openkal/noema-${VERSION}.okb\`, \`web/dist/\`, \`config/noema.example.json\`, \`LICENSE\`
-          - \`noema-${VERSION}.okb\`: raw dual-arch OpenKAL bundle (runs on Linux, macOS, Windows via \`okrun\` / embedded \`libokrun\`)
-          - \`SHA256SUMS.txt\`: SHA-256 checksums
-          EOF
+          python3 scripts/release_notes.py --tag "$TAG" --output release-notes.md
+          cat release-notes.md
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" dist/noema-openkal.tar.gz "dist/noema-${VERSION}.okb" dist/SHA256SUMS.txt --clobber
-            gh release edit "$TAG" --prerelease="$PRERELEASE"
+            gh release edit "$TAG" --notes-file release-notes.md --prerelease="$PRERELEASE"
           else
             gh release create "$TAG" dist/noema-openkal.tar.gz "dist/noema-${VERSION}.okb" dist/SHA256SUMS.txt \
               --title "$TAG" \
-              --notes "$(cat release-notes.md)" \
-              --generate-notes \
+              --notes-file release-notes.md \
               "${extra[@]}"
           fi

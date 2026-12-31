@@ -157,7 +157,7 @@ std::expected<UpstreamHttpReply, std::string> perform_http(
 
         http::request<http::string_body> req{method, full_target, 11};
         req.set(http::field::host, url.host + ":" + url.port);
-        req.set(http::field::user_agent, "noema/0.0.1-rc2");
+        req.set(http::field::user_agent, "noema/" + std::string{noema::model::kVersion});
         req.set(http::field::connection, "close");
         if (!cookie.empty()) {
             req.set(http::field::cookie, cookie);
