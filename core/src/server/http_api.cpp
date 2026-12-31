@@ -56,6 +56,7 @@ private:
         if (ec) {
             return;
         }
+        stream_.expires_after(std::chrono::seconds(180));
 
         std::string auth_hdr;
         if (auto it = req_.find(http::field::authorization); it != req_.end()) {

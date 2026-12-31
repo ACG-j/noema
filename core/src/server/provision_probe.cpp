@@ -115,16 +115,24 @@ bool subos_exists(std::string_view name) {
 }
 
 void probe_xlings_deepsuki(const std::string& xlings_path, noema::model::SetupXlingsProbe& out) {
-    auto info = noema::process::run_capture({.executable = xlings_path, .args = {"info", "xim:deepsuki-qqnt"}});
+    auto info = noema::process::run_capture(
+        {.executable = xlings_path, .args = {"info", "xim:deepsuki-qqnt"}, .working_dir = expand_home_pv("~")});
     if (!info || info->exit_code != 0) return;
     std::istringstream iss{info->stdout_text};
     std::string line;
     while (std::getline(iss, line)) {
         auto t = trim_pv(line);
-        if (t.starts_with("available")) {
+        if (t.starts_with("available ")) {
+            auto val = trim_pv(t.substr(10));
+            auto end = val.find_first_of(", \t");
             out.deepsuki_available = true;
-            auto sp = t.rfind(' ');
-            if (sp != std::string::npos) out.deepsuki_version = trim_pv(t.substr(sp + 1));
+            out.deepsuki_version = end == std::string::npos ? val : val.substr(0, end);
+        } else if (t.starts_with("aliases ") && t.find("latest -> ") != std::string::npos) {
+            auto pos = t.find("latest -> ") + 10;
+            auto val = trim_pv(t.substr(pos));
+            auto end = val.find_first_of(", \t");
+            out.deepsuki_available = true;
+            out.deepsuki_version = end == std::string::npos ? val : val.substr(0, end);
         } else if (t.starts_with("selected installed") && t.find("yes") != std::string::npos) {
             out.deepsuki_installed = true;
         }

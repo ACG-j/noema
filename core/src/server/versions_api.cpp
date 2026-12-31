@@ -98,20 +98,26 @@ struct XlingsDeepsukiDetail {
 };
 
 XlingsDeepsukiDetail parse_xlings_deepsuki_info(std::string_view text) {
+    auto first_token = [](std::string_view raw) {
+        auto val = trim_pv(raw);
+        auto end = val.find_first_of(", \t");
+        return end == std::string::npos ? val : val.substr(0, end);
+    };
     XlingsDeepsukiDetail out{};
     std::istringstream iss{std::string{text}};
     std::string line;
     while (std::getline(iss, line)) {
         auto t = trim_pv(line);
-        if (t.starts_with("available")) {
-            auto sp = t.rfind(' ');
-            if (sp != std::string::npos) out.index_version = trim_pv(t.substr(sp + 1));
+        if (t.starts_with("available ")) {
+            out.index_version = first_token(t.substr(10));
+        } else if (auto p = t.find("latest -> "); t.starts_with("aliases ") && p != std::string::npos) {
+            out.index_version = first_token(t.substr(p + 10));
         } else if (t.starts_with("selected installed") && t.find("yes") != std::string::npos) {
             out.installed = true;
         } else if (t.starts_with("installed ")) {
-            auto val = trim_pv(t.substr(10));
-            auto sp = val.find(' ');
-            out.current_version = sp == std::string::npos ? val : val.substr(0, sp);
+            auto ver = first_token(t.substr(10));
+            if (auto c = ver.find(':'); c != std::string::npos) ver = ver.substr(c + 1);
+            out.current_version = std::move(ver);
             out.installed = true;
         }
     }
@@ -143,33 +149,22 @@ std::string json_escape_va(std::string_view text) {
     std::string out;
     out.reserve(text.size() + 8);
     for (char c : text) {
-        switch (c) {
-            case '"': out.append("\\\""); break;
-            case '\\': out.append("\\\\"); break;
-            case '\n': out.append("\\n"); break;
-            case '\r': out.append("\\r"); break;
-            case '\t': out.append("\\t"); break;
-            default: out.push_back(c); break;
-        }
+        if (c == '"') out.append("\\\"");
+        else if (c == '\\') out.append("\\\\");
+        else if (c == '\n') out.append("\\n");
+        else if (c == '\r') out.append("\\r");
+        else if (c == '\t') out.append("\\t");
+        else out.push_back(c);
     }
     return out;
 }
-
 HttpResponseData va_json(unsigned int status, std::string body) {
-    return HttpResponseData{
-        .status = status,
-        .content_type = "application/json; charset=utf-8",
-        .body = std::move(body),
-    };
+    return {.status = status, .content_type = "application/json; charset=utf-8", .body = std::move(body)};
 }
-
 HttpResponseData va_error(unsigned int status, std::string_view code, std::string_view message = {}) {
     std::string body = R"({"error":")" + json_escape_va(code) + "\"";
-    if (!message.empty()) {
-        body += R"(,"message":")" + json_escape_va(message) + "\"";
-    }
-    body += "}";
-    return va_json(status, std::move(body));
+    if (!message.empty()) body += R"(,"message":")" + json_escape_va(message) + "\"";
+    return va_json(status, body + "}");
 }
 
 std::string strip_leading_v(std::string_view raw) {
@@ -337,6 +332,10 @@ noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppCon
     return info;
 }
 
+noema::process::RunSpec xlings_spec(const std::string& xlings, std::vector<std::string> args) {
+    return {.executable = xlings, .args = std::move(args), .working_dir = detail::expand_home_pv("~")};
+}
+
 noema::model::ComponentVersionInfo probe_deepsuki_version(bool refresh_index) {
     noema::model::ComponentVersionInfo info{
         .id = "deepsuki",
@@ -350,9 +349,9 @@ noema::model::ComponentVersionInfo probe_deepsuki_version(bool refresh_index) {
     bool has_xlings = noema::process::find_executable(xlings).has_value();
     if (has_xlings) {
         if (refresh_index) {
-            (void)noema::process::run_capture({.executable = xlings, .args = {"update"}});
+            (void)noema::process::run_capture(xlings_spec(xlings, {"update"}));
         }
-        auto raw = noema::process::run_capture({.executable = xlings, .args = {"info", "xim:deepsuki-qqnt"}});
+        auto raw = noema::process::run_capture(xlings_spec(xlings, {"info", "xim:deepsuki-qqnt"}));
         if (raw && raw->exit_code == 0) {
             auto parsed = detail::parse_xlings_deepsuki_info(raw->stdout_text);
             info.installed = parsed.installed;
@@ -408,9 +407,9 @@ noema::model::ComponentVersionInfo probe_noema_version(bool refresh_index) {
     auto xlings = noema::subos::resolve_xlings_bin("xlings");
     if (noema::process::find_executable(xlings).has_value()) {
         if (refresh_index) {
-            (void)noema::process::run_capture({.executable = xlings, .args = {"update"}});
+            (void)noema::process::run_capture(xlings_spec(xlings, {"update"}));
         }
-        auto raw = noema::process::run_capture({.executable = xlings, .args = {"info", "acg-j:noema"}});
+        auto raw = noema::process::run_capture(xlings_spec(xlings, {"info", "acg-j:noema"}));
         if (raw && raw->exit_code == 0) {
             auto parsed = detail::parse_xlings_deepsuki_info(raw->stdout_text);
             info.index_version = strip_leading_v(parsed.index_version);
@@ -492,9 +491,13 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
             }
             auto xlings = noema::subos::resolve_xlings_bin("xlings");
             if (req->refresh_index) {
-                (void)noema::process::run_capture({.executable = xlings, .args = {"update"}});
+                (void)noema::process::run_capture(xlings_spec(xlings, {"update"}));
             }
-            auto inst = noema::process::run_capture({.executable = xlings, .args = {"install", "acg-j:noema", "--yes"}});
+            auto target_probe = probe_noema_version(false);
+            std::string pkg = target_probe.index_version.empty()
+                                  ? "acg-j:noema@latest"
+                                  : ("acg-j:noema@" + target_probe.index_version);
+            auto inst = noema::process::run_capture(xlings_spec(xlings, {"install", "-g", "-u", pkg, "--yes"}));
             if (!inst || inst->exit_code != 0) {
                 result.error = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
                 log("error", "versions", "noema update failed: " + result.error);
@@ -547,12 +550,15 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
             }
             std::string out_buf;
             if (req->refresh_index) {
-                auto idx = noema::process::run_capture({.executable = xlings, .args = {"update"}});
+                auto idx = noema::process::run_capture(xlings_spec(xlings, {"update"}));
                 if (idx && idx->exit_code == 0 && !idx->stdout_text.empty()) {
                     out_buf += detail::trim_pv(idx->stdout_text) + "\n";
                 }
             }
-            auto inst = noema::process::run_capture({.executable = xlings, .args = {"install", "deepsuki-qqnt", "--yes"}});
+            auto target_probe = probe_deepsuki_version(false);
+            std::string target_ver = target_probe.index_version;
+            std::string pkg = target_ver.empty() ? "xim:deepsuki-qqnt@latest" : ("xim:deepsuki-qqnt@" + target_ver);
+            auto inst = noema::process::run_capture(xlings_spec(xlings, {"install", "-g", "-u", pkg, "--yes"}));
             if (!inst || inst->exit_code != 0) {
                 result.error = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
                 log("error", "versions", "deepsuki update failed: " + result.error);
@@ -563,6 +569,13 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
             result.output = detail::trim_pv(out_buf);
             auto after = probe_deepsuki_version(false);
             result.after_version = after.current_version;
+            if (!target_ver.empty() && !after.current_version.empty() &&
+                detail::compare_versions(target_ver, after.current_version) > 0) {
+                result.error = "xlings 未能切换到 " + target_ver + "（当前仍为 " + after.current_version + "）：" + result.output;
+                log("error", "versions", result.error);
+                auto encoded = noema::model::to_json(result);
+                return encoded ? va_json(500, std::move(*encoded)) : va_error(500, "update_failed", result.error);
+            }
             result.ok = true;
             log("info", "versions", "deepsuki updated: " + result.before_version + " -> " + result.after_version);
         }

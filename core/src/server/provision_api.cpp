@@ -270,7 +270,9 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     state->push_step("deepsuki", "running", "正在通过 xlings 安装 deepsuki-qqnt...");
                     log("info", "setup", "running xlings install deepsuki-qqnt --yes");
                     auto inst = noema::process::run_capture(
-                        {.executable = xlings, .args = {"install", "deepsuki-qqnt", "--yes"}});
+                        {.executable = xlings,
+                         .args = {"install", "-g", "xim:deepsuki-qqnt", "--yes"},
+                         .working_dir = detail::expand_home_pv("~")});
                     if (!inst || inst->exit_code != 0) {
                         std::string err = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
                         return fail("deepsuki", "xlings 安装 deepsuki-qqnt 失败: " + err);
