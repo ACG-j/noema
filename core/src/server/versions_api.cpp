@@ -13,71 +13,7 @@ std::filesystem::path expand_home_pv(std::string_view raw);
 std::string find_host_binary(std::string_view name);
 bool subos_exists(std::string_view name);
 
-int compare_versions(std::string_view a, std::string_view b) {
-    auto norm = [](std::string_view s) -> std::string {
-        std::string t = trim_pv(s);
-        if (!t.empty() && (t.front() == 'v' || t.front() == 'V')) {
-            t.erase(t.begin());
-        }
-        return t;
-    };
-    auto split_pre = [](std::string_view s) -> std::pair<std::string_view, std::string_view> {
-        auto dash = s.find('-');
-        if (dash == std::string_view::npos) return {s, {}};
-        return {s.substr(0, dash), s.substr(dash + 1)};
-    };
-    auto split_dots = [](std::string_view s) {
-        std::vector<std::string_view> parts;
-        std::size_t pos = 0;
-        while (pos <= s.size()) {
-            auto dot = s.find('.', pos);
-            if (dot == std::string_view::npos) {
-                parts.push_back(s.substr(pos));
-                break;
-            }
-            parts.push_back(s.substr(pos, dot - pos));
-            pos = dot + 1;
-        }
-        return parts;
-    };
-    auto cmp_part = [](std::string_view x, std::string_view y) -> int {
-        if (x == y) return 0;
-        std::uint64_t nx = 0, ny = 0;
-        auto [px, ex] = std::from_chars(x.data(), x.data() + x.size(), nx);
-        auto [py, ey] = std::from_chars(y.data(), y.data() + y.size(), ny);
-        bool x_num = !x.empty() && ex == std::errc{} && px == x.data() + x.size();
-        bool y_num = !y.empty() && ey == std::errc{} && py == y.data() + y.size();
-        if (x_num && y_num) {
-            return nx < ny ? -1 : (nx > ny ? 1 : 0);
-        }
-        return x < y ? -1 : 1;
-    };
-
-    std::string na = norm(a);
-    std::string nb = norm(b);
-    auto [ac, ap] = split_pre(na);
-    auto [bc, bp] = split_pre(nb);
-    auto pa = split_dots(ac);
-    auto pb = split_dots(bc);
-    std::size_t n = std::max(pa.size(), pb.size());
-    for (std::size_t i = 0; i < n; ++i) {
-        std::string_view xa = i < pa.size() ? pa[i] : "0";
-        std::string_view xb = i < pb.size() ? pb[i] : "0";
-        if (int c = cmp_part(xa, xb); c != 0) return c;
-    }
-    if (ap.empty() && bp.empty()) return 0;
-    if (ap.empty()) return 1;
-    if (bp.empty()) return -1;
-    auto ppa = split_dots(ap);
-    auto ppb = split_dots(bp);
-    std::size_t m = std::max(ppa.size(), ppb.size());
-    for (std::size_t i = 0; i < m; ++i) {
-        if (i >= ppa.size()) return -1;
-        if (i >= ppb.size()) return 1;
-        if (int c = cmp_part(ppa[i], ppb[i]); c != 0) return c;
-    }
-    return 0;
-}
+int compare_versions(std::string_view a, std::string_view b);
 
 struct MiyuUpgradeCheck {
     std::optional<std::string> channel{};
@@ -123,6 +59,14 @@ XlingsDeepsukiDetail parse_xlings_deepsuki_info(std::string_view text) {
     }
     return out;
 }
+
+struct PostUpdateRestartOutcome {
+    bool restarted{false};
+    std::string detail{};
+};
+PostUpdateRestartOutcome run_post_update_restart(
+    std::string_view component_id,
+    const noema::model::AppConfig& cfg);
 
 struct GhLatestRelease {
     std::optional<std::string> tag_name{};
@@ -506,8 +450,14 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
             }
             result.output = detail::trim_pv(inst->stdout_text);
             result.after_version = probe_noema_version(false).index_version;
+            if (req->restart_after_update && result.after_version != result.before_version) {
+                auto hook = detail::run_post_update_restart("noema", cfg_copy);
+                result.restarted = hook.restarted;
+                result.restart_detail = std::move(hook.detail);
+            }
             result.ok = true;
-            log("info", "versions", "noema updated: " + result.before_version + " -> " + result.after_version);
+            log("info", "versions", "noema updated: " + result.before_version + " -> " + result.after_version +
+                                    (result.restart_detail.empty() ? "" : " (" + result.restart_detail + ")"));
         } else if (id == "miyu") {
             auto before = probe_miyu_version(cfg_copy);
             result.before_version = before.current_version;
@@ -539,8 +489,14 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
             }
             auto after = probe_miyu_version(cfg_copy);
             result.after_version = after.current_version;
+            if (req->restart_after_update && (result.after_version != result.before_version || req->upgrade_plugins)) {
+                auto hook = detail::run_post_update_restart("miyu", cfg_copy);
+                result.restarted = hook.restarted;
+                result.restart_detail = std::move(hook.detail);
+            }
             result.ok = true;
-            log("info", "versions", "miyu updated: " + result.before_version + " -> " + result.after_version);
+            log("info", "versions", "miyu updated: " + result.before_version + " -> " + result.after_version +
+                                    (result.restart_detail.empty() ? "" : " (" + result.restart_detail + ")"));
         } else {
             auto before = probe_deepsuki_version(false);
             result.before_version = before.current_version;
@@ -576,8 +532,14 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
                 auto encoded = noema::model::to_json(result);
                 return encoded ? va_json(500, std::move(*encoded)) : va_error(500, "update_failed", result.error);
             }
+            if (req->restart_after_update && result.after_version != result.before_version) {
+                auto hook = detail::run_post_update_restart("deepsuki", cfg_copy);
+                result.restarted = hook.restarted;
+                result.restart_detail = std::move(hook.detail);
+            }
             result.ok = true;
-            log("info", "versions", "deepsuki updated: " + result.before_version + " -> " + result.after_version);
+            log("info", "versions", "deepsuki updated: " + result.before_version + " -> " + result.after_version +
+                                    (result.restart_detail.empty() ? "" : " (" + result.restart_detail + ")"));
         }
 
         auto encoded = noema::model::to_json(result);

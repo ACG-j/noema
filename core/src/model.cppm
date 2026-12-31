@@ -240,6 +240,7 @@ struct VersionsSnapshot {
 struct VersionUpdateRequest {
     bool refresh_index{true};
     bool upgrade_plugins{false};
+    bool restart_after_update{true};
 };
 
 struct VersionUpdateResult {
@@ -247,6 +248,8 @@ struct VersionUpdateResult {
     std::string id{};
     std::string before_version{};
     std::string after_version{};
+    bool restarted{false};
+    std::string restart_detail{};
     std::string output{};
     std::string error{};
 };

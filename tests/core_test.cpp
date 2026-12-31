@@ -434,6 +434,7 @@ UTest versions_api_guards_and_codec{
         expect(parsed.has_value());
         expect(!parsed->refresh_index);
         expect(parsed->upgrade_plugins);
+        expect(parsed->restart_after_update);
 
         noema::model::VersionsSnapshot snap{
             .components = {

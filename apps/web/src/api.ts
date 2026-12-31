@@ -291,6 +291,8 @@ export interface VersionUpdateResult {
   id: string;
   before_version: string;
   after_version: string;
+  restarted: boolean;
+  restart_detail: string;
   output: string;
   error: string;
 }
@@ -538,7 +540,7 @@ export const noemaApi = {
     requestJson<{ ok: boolean; plugin: string }>("/setup/miyu/install-im", { method: "POST", body: "{}" }),
   versions: (refresh = false) =>
     requestJson<VersionsSnapshot>(`/versions${refresh ? "?refresh=1" : ""}`),
-  updateVersion: (id: string, payload: { refresh_index?: boolean; upgrade_plugins?: boolean } = {}) =>
+  updateVersion: (id: string, payload: { refresh_index?: boolean; upgrade_plugins?: boolean; restart_after_update?: boolean } = {}) =>
     requestJson<VersionUpdateResult>(`/versions/${encodeURIComponent(id)}/update`, {
       method: "POST",
       body: JSON.stringify(payload),

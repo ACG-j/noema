@@ -247,13 +247,14 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb,
       state.versionBusyId = id;
       cb.onRerender();
       void noemaApi
-        .updateVersion(id, { refresh_index: true, upgrade_plugins: upgradePlugins })
+        .updateVersion(id, { refresh_index: true, upgrade_plugins: upgradePlugins, restart_after_update: true })
         .then((res) => {
           state.versionBusyId = null;
           if (onCheckVersions) onCheckVersions(false);
-          const msg = res.after_version
+          const base = res.after_version
             ? `${id} 已更新: ${res.before_version || "-"} -> ${res.after_version}`
             : `${id} 更新完成`;
+          const msg = res.restart_detail ? `${base}（${res.restart_detail}）` : base;
           return cb.onMutated(msg);
         })
         .catch((err) => { state.versionBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
