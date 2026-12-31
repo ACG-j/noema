@@ -1,4 +1,4 @@
-import { noemaApi, type ManagedServiceState } from "../api";
+import { noemaApi, type ManagedServiceState, type VersionUpdateResult } from "../api";
 import { bindingLabel, navigate, type AppState } from "../store";
 import { errorMessage, escapeHtml, externalLinkBtn, ICONS } from "../ui";
 import type { ViewCb } from "./sessions_view";
@@ -174,7 +174,7 @@ export function renderServicesView(state: AppState): string {
                     ? `<button type="button" class="btn btn-sm" data-version-update="${escapeHtml(v.id)}" ${busy ? "disabled" : ""}>${busy ? "更新中…" : (v.installed ? "更新" : "安装")}</button>`
                     : ""}
                   ${v.id === "miyu" && v.installed && v.can_auto_update
-                    ? `<button type="button" class="btn btn-ghost btn-sm" data-version-update="miyu" data-upgrade-plugins="1" ${busy ? "disabled" : ""}>更新插件</button>`
+                    ? `<button type="button" class="btn btn-ghost btn-sm" data-version-update="miyu" data-upgrade-core="0" data-upgrade-plugins="1" ${busy ? "disabled" : ""}>更新插件</button>`
                     : ""}
                   ${v.release_notes ? `<button type="button" class="btn btn-ghost btn-sm" data-version-notes="${escapeHtml(v.id)}">${state.versionNotesOpenId === v.id ? "收起日志" : "更新日志"}</button>` : ""}
                   ${v.release_url ? externalLinkBtn(v.release_url, "发布页") : ""}
@@ -240,24 +240,48 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb,
     state.versionNotesOpenId = null;
     cb.onRerender();
   });
+  const formatVersionNotice = (res: VersionUpdateResult): string => {
+    if (!res.steps?.length) {
+      const base = res.after_version
+        ? `${res.id} 已更新: ${res.before_version || "-"} -> ${res.after_version}`
+        : `${res.id} 更新完成`;
+      return res.restart_detail ? `${base}（${res.restart_detail}）` : base;
+    }
+    const core = res.steps.find((s) => s.step === "core");
+    const plugins = res.steps.find((s) => s.step === "plugins");
+    const parts: string[] = [];
+    if (core?.status === "ok") parts.push(res.after_version ? `已更新: ${res.before_version || "-"} -> ${res.after_version}` : "已更新");
+    else if (core?.status === "unchanged") parts.push(core.detail || (res.after_version ? `已是最新版本 ${res.after_version}` : "未能确认更新后版本"));
+    if (plugins?.status === "ok") parts.push("插件已更新");
+    else if (plugins?.status === "unchanged") parts.push("插件无可用更新");
+    const base = parts.length ? `${res.id} ${parts.join("，")}` : `${res.id} 操作完成`;
+    return res.restart_detail ? `${base}（${res.restart_detail}）` : base;
+  };
   root.querySelectorAll<HTMLButtonElement>("[data-version-update]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.versionUpdate!;
+      const upgradeCore = btn.dataset.upgradeCore !== "0";
       const upgradePlugins = btn.dataset.upgradePlugins === "1";
       state.versionBusyId = id;
       cb.onRerender();
       void noemaApi
-        .updateVersion(id, { refresh_index: true, upgrade_plugins: upgradePlugins, restart_after_update: true })
+        .updateVersion(id, { refresh_index: true, upgrade_core: upgradeCore, upgrade_plugins: upgradePlugins, restart_after_update: true })
         .then((res) => {
           state.versionBusyId = null;
           if (onCheckVersions) onCheckVersions(false);
-          const base = res.after_version
-            ? `${id} 已更新: ${res.before_version || "-"} -> ${res.after_version}`
-            : `${id} 更新完成`;
-          const msg = res.restart_detail ? `${base}（${res.restart_detail}）` : base;
-          return cb.onMutated(msg);
+          if (!res.ok) {
+            cb.onRerender();
+            cb.onError(res.error || `${id} 更新未完全成功`);
+            return undefined;
+          }
+          return cb.onMutated(formatVersionNotice(res));
         })
-        .catch((err) => { state.versionBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
+        .catch((err) => {
+          state.versionBusyId = null;
+          if (onCheckVersions) onCheckVersions(false);
+          cb.onRerender();
+          cb.onError(errorMessage(err));
+        });
     });
   });
 

@@ -67,6 +67,18 @@ struct PostUpdateRestartOutcome {
 PostUpdateRestartOutcome run_post_update_restart(
     std::string_view component_id,
     const noema::model::AppConfig& cfg);
+noema::process::RunSpec miyu_run_spec(
+    const std::string& cmd,
+    const std::string& subos,
+    std::string_view shell_args,
+    std::vector<std::string> direct_args);
+void run_miyu_update(
+    noema::model::VersionUpdateResult& result,
+    const noema::model::AppConfig& cfg,
+    const noema::model::VersionUpdateRequest& req,
+    const std::string& cmd,
+    const std::string& subos,
+    const std::function<std::string()>& probe_core_version);
 
 struct GhLatestRelease {
     std::optional<std::string> tag_name{};
@@ -179,20 +191,11 @@ std::expected<detail::GhLatestRelease, std::string> fetch_github_latest(std::str
 
 std::pair<std::string, std::string> find_miyu_target(const noema::model::AppConfig& cfg) {
     for (const auto& s : cfg.services) {
-        if (s.id == "miyu_im" || s.role == "native_agent") {
+        if (s.id == "miyu_im") {
             return {s.command, s.subos_name};
         }
     }
     return {detail::find_host_binary("miyu"), {}};
-}
-
-noema::process::RunSpec miyu_spec(const std::string& cmd, const std::string& subos, std::string_view shell_args,
-                                  std::vector<std::string> direct_args) {
-    if (!subos.empty()) {
-        return noema::subos::resolve_run_spec(
-            noema::subos::wrap_exec_spec(subos, "sh", {"-c", "\"$HOME/.local/bin/miyu\" " + std::string{shell_args}}));
-    }
-    return {.executable = cmd.empty() ? detail::find_host_binary("miyu") : cmd, .args = std::move(direct_args)};
 }
 
 std::string read_runtime_deepsuki_version() {
@@ -207,7 +210,7 @@ std::string read_runtime_deepsuki_version() {
     return *st.napcat->version;
 }
 
-noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppConfig& cfg) {
+noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppConfig& cfg, bool fetch_remote = true) {
     noema::model::ComponentVersionInfo info{
         .id = "miyu",
         .label = "Miyu",
@@ -217,7 +220,7 @@ noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppCon
     bool has_target = !subos.empty() ? detail::subos_exists(subos) : !cmd.empty();
     if (has_target) {
         auto chk = noema::process::run_capture(
-            miyu_spec(cmd, subos, "upgrade --check --format json", {"upgrade", "--check", "--format", "json"}));
+            detail::miyu_run_spec(cmd, subos, "upgrade --check --format json", {"upgrade", "--check", "--format", "json"}));
         if (chk && chk->exit_code == 0) {
             detail::MiyuUpgradeCheck parsed{};
             if (detail::parse_miyu_upgrade_check(chk->stdout_text, parsed)) {
@@ -242,7 +245,7 @@ noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppCon
                 }
             }
         } else {
-            auto ver = noema::process::run_capture(miyu_spec(cmd, subos, "--version", {"--version"}));
+            auto ver = noema::process::run_capture(detail::miyu_run_spec(cmd, subos, "--version", {"--version"}));
             if (ver && ver->exit_code == 0) {
                 info.installed = true;
                 info.source = subos.empty() ? "host" : "subos";
@@ -252,8 +255,8 @@ noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppCon
                 info.can_auto_update = true;
             }
         }
-        if (info.installed) {
-            auto imv = noema::process::run_capture(miyu_spec(cmd, subos, "im -V", {"im", "-V"}));
+        if (info.installed && fetch_remote) {
+            auto imv = noema::process::run_capture(detail::miyu_run_spec(cmd, subos, "im -V", {"im", "-V"}));
             if (imv && imv->exit_code == 0) {
                 auto t = detail::trim_pv(imv->stdout_text);
                 if (t.starts_with("miyu ")) t = detail::trim_pv(t.substr(5));
@@ -261,14 +264,16 @@ noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppCon
             }
         }
     }
-    if (auto gh = fetch_github_latest("miyu-agent/miyu"); gh && gh->tag_name) {
-        if (info.latest_version.empty()) {
-            info.latest_version = strip_leading_v(*gh->tag_name);
+    if (fetch_remote) {
+        if (auto gh = fetch_github_latest("miyu-agent/miyu"); gh && gh->tag_name) {
+            if (info.latest_version.empty()) {
+                info.latest_version = strip_leading_v(*gh->tag_name);
+            }
+            if (gh->html_url) info.release_url = *gh->html_url;
+            if (gh->body) info.release_notes = cap_notes(*gh->body);
+        } else if (!gh && info.latest_version.empty()) {
+            info.error = gh.error();
         }
-        if (gh->html_url) info.release_url = *gh->html_url;
-        if (gh->body) info.release_notes = cap_notes(*gh->body);
-    } else if (!gh && info.latest_version.empty()) {
-        info.error = gh.error();
     }
     if (info.installed && !info.current_version.empty() && !info.latest_version.empty()) {
         info.update_available = detail::compare_versions(info.latest_version, info.current_version) > 0;
@@ -459,42 +464,27 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
             log("info", "versions", "noema updated: " + result.before_version + " -> " + result.after_version +
                                     (result.restart_detail.empty() ? "" : " (" + result.restart_detail + ")"));
         } else if (id == "miyu") {
-            auto before = probe_miyu_version(cfg_copy);
+            if (!req->upgrade_core && !req->upgrade_plugins) {
+                return va_error(400, "invalid_request", "upgrade_core and upgrade_plugins cannot both be false");
+            }
+            auto before = probe_miyu_version(cfg_copy, false);
             result.before_version = before.current_version;
             if (!before.installed) {
                 return va_error(400, "not_installed", "未检测到 Miyu，请先在开箱配置中安装");
             }
-            if (!before.can_auto_update) {
+            if (req->upgrade_core && !before.can_auto_update) {
                 return va_error(400, "external_package_manager",
                                 before.update_hint.empty() ? "请使用外部包管理器更新 Miyu" : before.update_hint);
             }
             auto [cmd, subos] = find_miyu_target(cfg_copy);
-            auto up = noema::process::run_capture(miyu_spec(cmd, subos, "upgrade --yes", {"upgrade", "--yes"}));
-            if (!up || up->exit_code != 0) {
-                result.error = !up ? up.error() : detail::trim_pv(up->stderr_text.empty() ? up->stdout_text : up->stderr_text);
-                log("error", "versions", "miyu upgrade failed: " + result.error);
+            detail::run_miyu_update(result, cfg_copy, *req, cmd, subos, [&] {
+                return probe_miyu_version(cfg_copy, false).current_version;
+            });
+            if (!result.ok) {
+                log("error", "versions", "miyu update failed: " + result.error);
                 auto encoded = noema::model::to_json(result);
                 return encoded ? va_json(500, std::move(*encoded)) : va_error(500, "update_failed", result.error);
             }
-            result.output = detail::trim_pv(up->stdout_text);
-            if (req->upgrade_plugins) {
-                (void)noema::process::run_capture(
-                    miyu_spec(cmd, subos, "pkg update --yes", {"pkg", "update", "--yes"}));
-                auto pkg = noema::process::run_capture(
-                    miyu_spec(cmd, subos, "pkg upgrade --yes", {"pkg", "upgrade", "--yes"}));
-                if (pkg && pkg->exit_code == 0 && !pkg->stdout_text.empty()) {
-                    if (!result.output.empty()) result.output += "\n";
-                    result.output += detail::trim_pv(pkg->stdout_text);
-                }
-            }
-            auto after = probe_miyu_version(cfg_copy);
-            result.after_version = after.current_version;
-            if (req->restart_after_update && (result.after_version != result.before_version || req->upgrade_plugins)) {
-                auto hook = detail::run_post_update_restart("miyu", cfg_copy);
-                result.restarted = hook.restarted;
-                result.restart_detail = std::move(hook.detail);
-            }
-            result.ok = true;
             log("info", "versions", "miyu updated: " + result.before_version + " -> " + result.after_version +
                                     (result.restart_detail.empty() ? "" : " (" + result.restart_detail + ")"));
         } else {
