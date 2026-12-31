@@ -113,3 +113,21 @@ source <(noema completions zsh)
 ```
 
 常见拼写/习惯词提示：`up` → `serve`，`check` → `doctor`，`uninstall` → `service remove`。
+
+## 面向 Agent 的内嵌说明（`--agent-skill-doc`）
+
+命令行已通过 `mcpplibs.cmdline`（`agent-skills` feature）和构建脚本 `build.mcpp` 将 `docs/noema-skills/` 下的说明书在编译期嵌入二进制，运行时无需读取外部文档文件：
+
+```bash
+# 查看总览、主题索引与全部命令清单
+noema --agent-skill-doc
+
+# 查看跨平台配置发现顺序与默认值主题
+noema --agent-skill-doc configuration
+
+# 查看某个子命令的说明
+noema serve --agent-skill-doc
+noema service --agent-skill-doc
+```
+
+单元测试会调用 `agent_skills::check` 校验内嵌说明书与命令树完全一致（命令覆盖、选项名、示例解析、关联命令、纯 ASCII 与 100 行上限）。

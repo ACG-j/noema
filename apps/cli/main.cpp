@@ -1,5 +1,6 @@
 import std;
 import noema;
+import noema.cli;
 import mcpplibs.cmdline;
 import mcpplibs.mwrap.boost.asio;
 
@@ -461,116 +462,51 @@ int run_subos_api(std::string method, std::string target) {
     return 0;
 }
 
-App build_cli() {
-    App app(noema::kName);
-    (void)app.version(noema::kVersion)
-        .description("Multi-IM and multi-AI Agent bridge")
-        .help_options({.groups_as_sections = true, .help_command = true, .layout = HelpLayout::compact})
-        .completion({.command = "completions", .entry = "__complete", .group = "Tools"})
-        .synonyms({{"up", "serve"}, {"check", "doctor"}, {"uninstall", "service remove"}})
-        .option(Option("config").short_name('c').value_hint(ValueHint::file).global()
-                    .help("Path to config JSON file"));
-
-    (void)app.subcommand(App("init").group("Start").description("Create a default user config")
-        .option(Option("force").help("Overwrite existing config file"))
-        .option(Option("port").short_name('p').value_type<std::uint16_t>().level(Level::more)
-                    .help("Default HTTP listen port"))
-        .option(Option("host").takes_value().level(Level::expert).help("Default HTTP listen host"))
-        .example("noema init")
-        .related({"serve", "doctor"})
-        .action(cmd_init));
-
-    (void)app.subcommand(App("serve").alias("start").group("Start").description("Start web console and runtime")
-        .arg(Arg("config").value_hint(ValueHint::file).help("Optional config JSON file"))
-        .option(Option("port").short_name('p').value_type<std::uint16_t>().help("Override HTTP listen port"))
-        .option(Option("host").takes_value().level(Level::more).help("Override HTTP listen host"))
-        .option(Option("require-mention").level(Level::more).help("Require @mention in group chats"))
-        .option(Option("workers").short_name('w').value_type<std::size_t>().level(Level::expert)
-                    .help("Dispatcher worker thread count"))
-        .example("noema serve")
-        .example("noema serve --port 8787")
-        .related({"init", "status", "service"})
-        .action(cmd_serve));
-
-    (void)app.subcommand(App("status").group("Manage").description("Show status JSON or text summary")
-        .arg(Arg("config").value_hint(ValueHint::file).help("Optional config JSON file"))
-        .option(Option("format").values({"json", "text"}).help("Output format"))
-        .example("noema status --format text")
-        .related({"serve", "doctor"})
-        .action(cmd_status));
-
-    (void)app.subcommand(App("doctor").group("Manage").description("Check backends, xlings, and agents")
-        .option(Option("json").help("Print raw probe JSON"))
-        .example("noema doctor")
-        .related({"init", "service"})
-        .action(cmd_doctor));
-
-    App service_cmd("service");
-    (void)service_cmd.alias("svc").group("Manage").description("Manage backends and services")
-        .subcommand(App("list").alias("ls").description("List configured services")
-            .action([](const ParsedArgs& p) { return run_service_api(p, "GET", "/api/v1/services", {}, false, true); }))
-        .subcommand(App("start").description("Start a managed service").arg(Arg("id").required())
-            .action([](const ParsedArgs& p) { return run_service_api(p, "POST", "/api/v1/services/" + p.positional(0) + "/start"); }))
-        .subcommand(App("stop").description("Stop a managed service").arg(Arg("id").required())
-            .action([](const ParsedArgs& p) { return run_service_api(p, "POST", "/api/v1/services/" + p.positional(0) + "/stop"); }))
-        .subcommand(App("restart").description("Restart a managed service").arg(Arg("id").required())
-            .action([](const ParsedArgs& p) { return run_service_api(p, "POST", "/api/v1/services/" + p.positional(0) + "/restart"); }))
-        .subcommand(App("logs").description("Tail logs for a service").arg(Arg("id").required())
-            .option(Option("lines").short_name('n').value_type<std::size_t>().help("Number of lines"))
-            .action([](const ParsedArgs& p) {
-                auto lines = p.value_as<std::size_t>("lines").value_or(80);
-                return run_service_api(p, "GET", "/api/v1/services/" + p.positional(0) + "/logs?lines=" + std::to_string(lines),
-                                       {}, true, false, true);
-            }))
-        .subcommand(App("bind").level(Level::more).description("Bind service to native or channel")
-            .arg(Arg("id").required())
-            .option(Option("mode").values({"native", "channel", "none"}).help("Binding mode"))
-            .option(Option("target").takes_value().help("Target agent id"))
-            .option(Option("port").value_type<std::uint16_t>().help("Reverse WS port"))
-            .option(Option("restart").help("Restart after saving"))
-            .action(cmd_service_bind))
-        .subcommand(App("remove").alias("rm").level(Level::expert).description("Remove service from config")
-            .arg(Arg("id").required())
-            .action([](const ParsedArgs& p) { return run_service_api(p, "DELETE", "/api/v1/services/" + p.positional(0)); }))
-        .example("noema service list")
-        .example("noema service restart qq_deepsuki");
-    (void)app.subcommand(std::move(service_cmd));
-
-    (void)app.subcommand(App("version").group("Manage").description("Show version and process PID")
-        .action(cmd_version));
-
-    App config_cmd("config");
-    (void)config_cmd.group("Config").level(Level::more).description("Inspect or validate config JSON")
-        .subcommand(App("path").description("Print resolved config path").action(cmd_config_path))
-        .subcommand(App("show").description("Print parsed config JSON").action(cmd_config_show))
-        .subcommand(App("validate").description("Validate config JSON file").action(cmd_config_validate));
-    (void)app.subcommand(std::move(config_cmd));
-
-    (void)app.subcommand(App("subos-check").group("Diagnostics").level(Level::more)
-        .description("Check xlings and probe a free port")
-        .option(Option("start-port").value_type<std::uint16_t>().help("Starting port for probe"))
-        .action(cmd_subos_check));
-
-    App subos_cmd("subos");
-    (void)subos_cmd.group("Diagnostics").level(Level::expert).description("Manage xlings SubOS sandboxes")
-        .subcommand(App("list").alias("ls").description("List xlings SubOS environments")
-            .action([](const ParsedArgs&) { return run_subos_api("GET", "/api/v1/subos"); }))
-        .subcommand(App("ps").description("List running SubOS sessions").arg(Arg("name"))
-            .action([](const ParsedArgs& p) {
-                std::string q = p.positional_count() > 0 ? ("?name=" + p.positional(0)) : "";
-                return run_subos_api("GET", "/api/v1/subos/ps" + q);
-            }))
-        .subcommand(App("logs").description("Tail SubOS exec logs").arg(Arg("name").required())
-            .option(Option("lines").short_name('n').value_type<std::size_t>().help("Number of lines"))
-            .action([](const ParsedArgs& p) {
-                auto lines = p.value_as<std::size_t>("lines").value_or(80);
-                return run_subos_api("GET", "/api/v1/subos/" + p.positional(0) + "/logs?lines=" + std::to_string(lines));
-            }))
-        .subcommand(App("stop").description("Stop a running SubOS session").arg(Arg("name").required())
-            .action([](const ParsedArgs& p) { return run_subos_api("POST", "/api/v1/subos/" + p.positional(0) + "/stop"); }));
-    (void)app.subcommand(std::move(subos_cmd));
-
-    return app;
+App build_cli_app() {
+    return noema::cli::build_cli(noema::cli::CliHandlers{
+        .init = cmd_init,
+        .serve = cmd_serve,
+        .status = cmd_status,
+        .doctor = cmd_doctor,
+        .version = cmd_version,
+        .service_list = [](const ParsedArgs& p) {
+            return run_service_api(p, "GET", "/api/v1/services", {}, false, true);
+        },
+        .service_start = [](const ParsedArgs& p) {
+            return run_service_api(p, "POST", "/api/v1/services/" + p.positional(0) + "/start");
+        },
+        .service_stop = [](const ParsedArgs& p) {
+            return run_service_api(p, "POST", "/api/v1/services/" + p.positional(0) + "/stop");
+        },
+        .service_restart = [](const ParsedArgs& p) {
+            return run_service_api(p, "POST", "/api/v1/services/" + p.positional(0) + "/restart");
+        },
+        .service_logs = [](const ParsedArgs& p) {
+            auto lines = p.value_as<std::size_t>("lines").value_or(80);
+            return run_service_api(p, "GET", "/api/v1/services/" + p.positional(0) + "/logs?lines=" + std::to_string(lines),
+                                   {}, true, false, true);
+        },
+        .service_bind = cmd_service_bind,
+        .service_remove = [](const ParsedArgs& p) {
+            return run_service_api(p, "DELETE", "/api/v1/services/" + p.positional(0));
+        },
+        .config_path = cmd_config_path,
+        .config_show = cmd_config_show,
+        .config_validate = cmd_config_validate,
+        .subos_check = cmd_subos_check,
+        .subos_list = [](const ParsedArgs&) { return run_subos_api("GET", "/api/v1/subos"); },
+        .subos_ps = [](const ParsedArgs& p) {
+            std::string q = p.positional_count() > 0 ? ("?name=" + p.positional(0)) : "";
+            return run_subos_api("GET", "/api/v1/subos/ps" + q);
+        },
+        .subos_logs = [](const ParsedArgs& p) {
+            auto lines = p.value_as<std::size_t>("lines").value_or(80);
+            return run_subos_api("GET", "/api/v1/subos/" + p.positional(0) + "/logs?lines=" + std::to_string(lines));
+        },
+        .subos_stop = [](const ParsedArgs& p) {
+            return run_subos_api("POST", "/api/v1/subos/" + p.positional(0) + "/stop");
+        },
+    });
 }
 
 }  // namespace
@@ -579,7 +515,7 @@ int main(int argc, char** argv) {
     if (argc > 0 && argv[0]) {
         g_argv0 = argv[0];
     }
-    auto app = build_cli();
+    auto app = build_cli_app();
     if (argc <= 1) {
         app.print_help(noema::kName);
         return 0;

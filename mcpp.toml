@@ -4,6 +4,7 @@ version = "0.0.1-rc1"
 description = "Noema: lightweight multi-Agent <-> multi-IM channel bridge managed with xlings subos"
 standard = "c++26"
 license = "MIT"
+agent_skill_doc = "docs/noema-skills/noema/SKILL.md"
 
 [toolchain]
 default = "llvm@23.1.3"
@@ -17,6 +18,7 @@ sources = [
     "core/src/*.cppm",
     "core/src/**/*.cppm",
     "core/src/**/*.cpp",
+    "apps/cli/*.cppm",
     "apps/cli/main.cpp",
 ]
 compile_commands = "target/compile_commands.json"
@@ -38,7 +40,8 @@ kind = "bin"
 main = "apps/cli/main.cpp"
 
 [dependencies]
-mcpplibs.cmdline = "0.7.0"
+mcpplibs.cmdline = { version = "0.8.0", features = ["agent-skills"] }
+mcpplibs.os = "0.4.27"
 "mcpplibs.mwrap" = { version = "2026.12.26.1", features = ["glaze"] }
 "mcpplibs.mwrap.boost" = { version = "1.92.0", default-features = false, features = ["asio", "beast", "process"] }
 "mcpplibs.mwrap.openssl" = "3.5.10"

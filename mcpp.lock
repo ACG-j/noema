@@ -37,10 +37,9 @@ targets = ["aarch64-openkal", "x86_64-openkal"]
 
 [package."mcpplibs.cmdline"]
 namespace = "mcpplibs"
-version = "0.7.0"
-source  = "index+mcpplibs@0.7.0"
-hash    = "fnv1a:d6255b99c44a8b14"
-targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
+version = "0.8.0"
+source  = "index+mcpplibs@0.8.0"
+hash    = "fnv1a:64e73c9983f87175"
 
 [package."mcpplibs.mwrap"]
 namespace = "mcpplibs"
@@ -51,19 +50,15 @@ targets = ["aarch64-openkal", "x86_64-linux-gnu", "x86_64-openkal"]
 
 [package."openkal"]
 namespace = "mcpplibs"
-version = "0.27.6"
-source  = "index+mcpplibs@0.27.6"
-hash    = "fnv1a:575876076d38fda0"
-origin  = "platform"
-targets = ["aarch64-openkal", "x86_64-openkal"]
+version = "0.27.7"
+source  = "index+mcpplibs@0.27.7"
+hash    = "fnv1a:575877076d38ff53"
 
 [package."openkal-linux"]
 namespace = "mcpplibs"
-version = "0.28.13"
-source  = "index+mcpplibs@0.28.13"
-hash    = "fnv1a:520e1931405ad5ca"
-origin  = "platform"
-targets = ["aarch64-openkal", "x86_64-openkal"]
+version = "0.28.14"
+source  = "index+mcpplibs@0.28.14"
+hash    = "fnv1a:520e1431405acd4b"
 
 [package."openkal-platform"]
 namespace = "mcpplibs"
@@ -81,13 +76,11 @@ hash    = "fnv1a:5c85b4e793743b01"
 origin  = "platform"
 targets = ["aarch64-openkal", "x86_64-openkal"]
 
-[package."os"]
+[package."mcpplibs.os"]
 namespace = "mcpplibs"
-version = "0.4.14"
-source  = "index+mcpplibs@0.4.14"
-hash    = "fnv1a:ef813d0e6e277450"
-origin  = "platform"
-targets = ["aarch64-openkal", "x86_64-openkal"]
+version = "0.4.27"
+source  = "index+mcpplibs@0.4.27"
+hash    = "fnv1a:3a8ef6502048020e"
 
 [package."mcpplibs.mwrap.boost"]
 namespace = "mcpplibs.mwrap"
