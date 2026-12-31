@@ -208,7 +208,8 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
     </header>
     ${backendSection}
     <section class="section">
-      <div style="display:flex;justify-content:flex-end">
+      <div class="actions" style="justify-content:flex-end">
+        ${svc.has_backend && svc.subos_name ? `<button type="button" class="btn btn-ghost btn-sm" id="sd-upgrade-runtime-btn" ${busy ? "disabled" : ""}>升级运行副本</button>` : ""}
         <button type="button" class="btn btn-danger btn-sm" id="sd-delete-btn">移除登记</button>
       </div>
     </section>
@@ -332,6 +333,20 @@ export function bindServiceDetailView(
         cb.onRerender();
       })
       .catch((err) => cb.onError(errorMessage(err)));
+  });
+
+  root.querySelector<HTMLButtonElement>("#sd-upgrade-runtime-btn")?.addEventListener("click", () => {
+    if (!window.confirm(`从 DeepSukiQQNT 最新 Release 下载并校验替换「${serviceId}」的运行副本 qqnt_onebot（不改动 data/ 和登录态，自动备份旧版并重启实例），继续吗？`)) return;
+    state.serviceBusyId = serviceId;
+    cb.onRerender();
+    void noemaApi
+      .upgradeServiceRuntime(serviceId, { restart: true })
+      .then((res) => {
+        state.serviceBusyId = null;
+        reloadBackend(true);
+        return cb.onMutated(res.detail || `已升级至 v${res.target_version}`);
+      })
+      .catch((err) => { state.serviceBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
   });
 
   root.querySelector<HTMLButtonElement>("#sd-delete-btn")?.addEventListener("click", () => {

@@ -456,3 +456,42 @@ UTest versions_api_guards_and_codec{
         expect(encoded->contains(R"("latest_version": "0.4.2")"));
         expect(encoded->contains(R"("update_available": true)"));
     }};
+
+UTest prereq_and_runtime_upgrade_guards{
+    "SetupProbe exposes subos_prereq/miyu xlings fields and upgrade-runtime guards invalid targets",
+    tag{"server"},
+    [] {
+        noema::model::AppConfig cfg{
+            .services = {
+                {.id = "miyu_im", .label = "Miyu IM", .role = "native_agent", .kind = "command"},
+                {.id = "qq_unmounted", .label = "QQ", .role = "channel", .kind = "systemd_user",
+                 .backend_kind = "onebot_webui", .backend_url = "http://127.0.0.1:6199"},
+            },
+        };
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+
+        auto probe_resp = srv.handle_http_request({.method = "GET", .target = "/api/v1/setup/probe"});
+        expect(eq(probe_resp.status, 200u));
+        auto parsed_probe = noema::model::parse_setup_probe_json(probe_resp.body);
+        expect(parsed_probe.has_value());
+        expect(probe_resp.body.contains(R"("subos_prereq")"));
+        expect(probe_resp.body.contains(R"("miyu_available")"));
+        expect(probe_resp.body.contains(R"("install_source")"));
+
+        auto wrong_method = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_unmounted/upgrade-runtime"});
+        expect(eq(wrong_method.status, 405u));
+
+        auto unsupported = srv.handle_http_request({.method = "POST", .target = "/api/v1/services/miyu_im/upgrade-runtime", .body = "{}"});
+        expect(eq(unsupported.status, 400u));
+        expect(unsupported.body.contains("unsupported_service"));
+
+        auto unmounted = srv.handle_http_request({.method = "POST", .target = "/api/v1/services/qq_unmounted/upgrade-runtime", .body = "{}"});
+        expect(eq(unmounted.status, 400u));
+        expect(unmounted.body.contains("runtime_binary_not_found"));
+
+        auto req_parsed = noema::model::parse_runtime_upgrade_json(R"({"version":"0.4.2","restart":false})");
+        expect(req_parsed.has_value());
+        expect(eq(req_parsed->version, std::string{"0.4.2"}));
+        expect(!req_parsed->restart);
+    }};

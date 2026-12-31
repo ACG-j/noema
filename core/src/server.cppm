@@ -116,6 +116,9 @@ private:
         const std::string& id,
         const HttpRequestData& request);
     HttpResponseData handle_delete_service(const std::string& id);
+    HttpResponseData handle_service_upgrade_runtime(
+        const noema::model::ManagedServiceConfig& svc,
+        const HttpRequestData& request);
     HttpResponseData handle_service_backend(
         const noema::model::ManagedServiceConfig& svc,
         const HttpRequestData& request,

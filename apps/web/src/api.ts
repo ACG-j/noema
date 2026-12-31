@@ -214,11 +214,24 @@ export interface SetupXlingsProbe {
   deepsuki_available: boolean;
   deepsuki_installed: boolean;
   deepsuki_version: string;
+  miyu_available: boolean;
+  miyu_installed: boolean;
+  miyu_version: string;
+}
+
+export interface SetupSubosPrereqProbe {
+  bwrap_available: boolean;
+  bwrap_path: string;
+  pasta_available: boolean;
+  pasta_path: string;
+  ready: boolean;
+  missing_hint: string;
 }
 
 export interface SetupMiyuProbe {
   host_installed: boolean;
   host_path: string;
+  install_source: string;
   version: string;
   im_installed: boolean;
   im_running: boolean;
@@ -254,6 +267,7 @@ export interface SetupCliAgentProbe {
 
 export interface SetupProbe {
   xlings: SetupXlingsProbe;
+  subos_prereq: SetupSubosPrereqProbe;
   miyu: SetupMiyuProbe;
   deepsuki: SetupBackendProbe;
   backends: SetupBackendProbe[];
@@ -284,6 +298,17 @@ export interface ComponentVersionInfo {
 export interface VersionsSnapshot {
   components: ComponentVersionInfo[];
   checked_at_ms: number;
+}
+
+export interface RuntimeUpgradeResponse {
+  ok: boolean;
+  id: string;
+  target_version: string;
+  binary_path: string;
+  backup_path: string;
+  restarted_services: string[];
+  detail: string;
+  error: string;
 }
 
 export interface VersionUpdateResult {
@@ -540,6 +565,11 @@ export const noemaApi = {
     requestJson<SetupJobStatus>("/setup/apply", { method: "POST", body: JSON.stringify(payload) }),
   setupInstallMiyuIm: () =>
     requestJson<{ ok: boolean; plugin: string }>("/setup/miyu/install-im", { method: "POST", body: "{}" }),
+  upgradeServiceRuntime: (id: string, payload: { version?: string; restart?: boolean } = {}) =>
+    requestJson<RuntimeUpgradeResponse>(`/services/${encodeURIComponent(id)}/upgrade-runtime`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   versions: (refresh = false) =>
     requestJson<VersionsSnapshot>(`/versions${refresh ? "?refresh=1" : ""}`),
   updateVersion: (id: string, payload: { refresh_index?: boolean; upgrade_core?: boolean; upgrade_plugins?: boolean; restart_after_update?: boolean } = {}) =>

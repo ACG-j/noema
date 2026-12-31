@@ -9,7 +9,9 @@ namespace noema::server::detail {
 
 std::string trim_pv(std::string_view s);
 std::filesystem::path expand_home_pv(std::string_view raw);
+std::string find_host_binary(std::string_view name);
 bool subos_exists(std::string_view name);
+noema::model::SetupSubosPrereqProbe probe_subos_prereq();
 
 std::string sb_json_escape(std::string_view text) {
     std::string out;
@@ -96,6 +98,9 @@ std::expected<void, std::string> write_systemd_unit(
     std::uint16_t qsign_port,
     std::uint16_t publish_onebot_port) {
     auto xlings = noema::subos::resolve_xlings_bin("xlings");
+    if (xlings.find('/') == std::string::npos) {
+        if (auto abs = find_host_binary(xlings); !abs.empty()) xlings = std::move(abs);
+    }
     auto unit_path = expand_home_pv("~/.config/systemd/user/" + unit_name);
     std::string publish_ob;
     if (publish_onebot_port > 0) {
@@ -168,6 +173,9 @@ std::expected<noema::model::ManagedServiceConfig, std::string> provision_deepsuk
     auto xlings = noema::subos::resolve_xlings_bin("xlings");
     if (!noema::process::find_executable(xlings).has_value()) {
         return std::unexpected("xlings not found");
+    }
+    if (auto pre = probe_subos_prereq(); !pre.ready) {
+        return std::unexpected("SubOS 运行环境不完整：" + pre.missing_hint);
     }
 
     std::string subos_name = req.subos_name.empty() ? subos_slug(req.id) : req.subos_name;

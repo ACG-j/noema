@@ -15,6 +15,8 @@ bool parse_miyu_hosts(std::string_view json_text, std::vector<std::string>& out)
 bool parse_miyu_ports(std::string_view json_text, std::vector<std::uint16_t>& out);
 bool subos_exists(std::string_view name);
 void probe_xlings_deepsuki(const std::string& xlings_path, noema::model::SetupXlingsProbe& out);
+void probe_xlings_miyu(const std::string& xlings_path, noema::model::SetupXlingsProbe& out);
+noema::model::SetupSubosPrereqProbe probe_subos_prereq();
 bool is_miyu_im_installed(const std::string& miyu_cmd, std::string_view subos_name = {});
 noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config);
 
@@ -340,6 +342,9 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     if (!has_xlings) {
                         return fail("miyu", "未找到 xlings，无法创建 noema-miyu SubOS");
                     }
+                    if (auto pre = detail::probe_subos_prereq(); !pre.ready) {
+                        return fail("miyu_subos", "无法运行隔离 SubOS：" + pre.missing_hint);
+                    }
                     if (!detail::subos_exists(subos_name)) {
                         state->push_step("miyu_subos", "running", "正在创建 SubOS: noema-miyu...");
                         auto cr = noema::process::run_capture(
@@ -384,12 +389,27 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         if (!apply_req.deploy_missing) {
                             return fail("miyu", "本机未找到 miyu，请选择自动部署或 SubOS 部署");
                         }
-                        state->push_step("miyu_install", "running", "正在执行官方脚本安装 Miyu (--home)...");
-                        auto inst = noema::process::run_capture(
-                            {.executable = "sh", .args = {"-c", std::string{kMiyuInstallScript}}});
-                        if (!inst || inst->exit_code != 0) {
-                            std::string err = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
-                            return fail("miyu_install", "安装 Miyu 失败: " + err);
+                        noema::model::SetupXlingsProbe mi_probe{};
+                        if (has_xlings) detail::probe_xlings_miyu(xlings, mi_probe);
+                        if (has_xlings && mi_probe.miyu_available) {
+                            state->push_step("miyu_install", "running", "正在通过 xlings 安装 miyu-agent:miyu...");
+                            auto inst = noema::process::run_capture(
+                                {.executable = xlings,
+                                 .args = {"install", "-g", "miyu-agent:miyu", "--yes"},
+                                 .working_dir = detail::expand_home_pv("~")});
+                            if (!inst || inst->exit_code != 0) {
+                                std::string err = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
+                                return fail("miyu_install", "xlings 安装 miyu-agent:miyu 失败: " + err);
+                            }
+                            state->push_step("miyu_install", "ok", "已通过 xlings 安装 miyu-agent:miyu");
+                        } else {
+                            state->push_step("miyu_install", "running", "正在执行官方脚本安装 Miyu (--home)...");
+                            auto inst = noema::process::run_capture(
+                                {.executable = "sh", .args = {"-c", std::string{kMiyuInstallScript}}});
+                            if (!inst || inst->exit_code != 0) {
+                                std::string err = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
+                                return fail("miyu_install", "安装 Miyu 失败: " + err);
+                            }
                         }
                         host_miyu = detail::find_host_binary("miyu");
                     }

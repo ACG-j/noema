@@ -248,6 +248,14 @@ std::expected<std::string, std::string> to_json(const VersionUpdateResult& resul
     return encode_pretty(result);
 }
 
+std::expected<RuntimeUpgradeRequest, std::string> parse_runtime_upgrade_json(std::string_view json_text) {
+    return decode_json<RuntimeUpgradeRequest>(json_text);
+}
+
+std::expected<std::string, std::string> to_json(const RuntimeUpgradeResponse& resp) {
+    return encode_pretty(resp);
+}
+
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot) {
     return encode_pretty(snapshot);
 }
