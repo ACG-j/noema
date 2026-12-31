@@ -76,12 +76,7 @@ std::string trim_copy(std::string_view s) {
 }
 
 std::filesystem::path expand_home_path(std::string_view raw) {
-    if (raw.starts_with("~/")) {
-        if (const char* home = std::getenv("HOME"); home && *home != '\0') {
-            return std::filesystem::path{home} / raw.substr(2);
-        }
-    }
-    return std::filesystem::path{raw};
+    return noema::model::expand_home_path(raw);
 }
 
 std::size_t parse_lines_query(std::string_view query, std::size_t fallback = 80) {

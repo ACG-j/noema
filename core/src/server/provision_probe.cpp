@@ -6,6 +6,7 @@ import noema.process;
 import noema.subos;
 import mcpplibs.mwrap.boost.asio;
 import mcpplibs.mwrap.glaze;
+import mcpplibs.os.dirs;
 
 namespace noema::server::detail {
 
@@ -41,22 +42,17 @@ std::string trim_pv(std::string_view s) {
 }
 
 std::filesystem::path expand_home_pv(std::string_view raw) {
-    if (raw.starts_with("~/")) {
-        if (const char* home = std::getenv("HOME"); home && *home != '\0') {
-            return std::filesystem::path{home} / raw.substr(2);
-        }
-    }
-    return std::filesystem::path{raw};
+    return noema::model::expand_home_path(raw);
 }
 
 std::string find_host_binary(std::string_view name) {
     if (auto found = noema::process::find_executable(name); found.has_value()) {
         return found->string();
     }
-    if (const char* home = std::getenv("HOME"); home && *home != '\0') {
+    if (auto home = mcpplibs::os::dirs::home()) {
         std::array<std::filesystem::path, 3> extras{
-            std::filesystem::path{home} / ".local" / "bin" / name,
-            std::filesystem::path{home} / ".npm-global" / "bin" / name,
+            *home / ".local" / "bin" / name,
+            *home / ".npm-global" / "bin" / name,
             std::filesystem::path{"/usr/bin"} / name,
         };
         for (const auto& p : extras) {
@@ -110,10 +106,10 @@ bool parse_miyu_ports(std::string_view json_text, std::vector<std::uint16_t>& ou
 }
 
 bool subos_exists(std::string_view name) {
-    const char* home = std::getenv("HOME");
-    if (!home || *home == '\0') return false;
+    auto home = mcpplibs::os::dirs::home();
+    if (!home) return false;
     std::error_code ec;
-    return std::filesystem::is_directory(std::filesystem::path{home} / ".xlings" / "subos" / name, ec);
+    return std::filesystem::is_directory(*home / ".xlings" / "subos" / name, ec);
 }
 
 bool is_miyu_im_installed(const std::string& miyu_cmd, std::string_view subos_name = {}) {

@@ -32,7 +32,8 @@ apps/gui/    预留原生桌面端（HuxerUI）
 ## 4. C++26 模块化与跨平台分发
 
 - 使用 `mcpp` 管理构建，工具链锁定 `llvm@23.1.3`，标准为 `c++26`。
-- 第三方依赖优先通过 `mcpplibs.mwrap` 命名模块引入（`glaze`、`boost.asio` / `.beast` / `.process`、`openssl`、`cmdline`），`boost` 开启 `default-features = false`。
+- 第三方依赖优先通过 `mcpplibs.mwrap` 与 `mcpplibs.*` 命名模块引入（`glaze`、`boost.asio` / `.beast` / `.process`、`openssl`、`cmdline`、`os`），`boost` 开启 `default-features = false`。
+- 跨平台环境目录、环境变量、可执行文件路径与宿主平台判断统一使用 `mcpplibs.os`（`dirs` / `env` / `platform`），避免散落 `std::getenv` 与 `#ifdef _WIN32` 分支。
 - 通过 OpenKAL 交叉编译打包为合并双架构（`x86_64-openkal` + `aarch64-openkal`）的 `.okb` 产物，可通过 `okrun` 与 `xlings` 内置 `libokrun` 在多系统直接运行。
 
 ## 5. 控制面与实时事件流

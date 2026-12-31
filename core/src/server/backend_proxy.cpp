@@ -76,12 +76,7 @@ HttpResponseData bp_error(unsigned int status, std::string_view code, std::strin
 }
 
 std::filesystem::path expand_home_bp(std::string_view raw) {
-    if (raw.starts_with("~/")) {
-        if (const char* home = std::getenv("HOME"); home && *home != '\0') {
-            return std::filesystem::path{home} / raw.substr(2);
-        }
-    }
-    return std::filesystem::path{raw};
+    return noema::model::expand_home_path(raw);
 }
 
 std::expected<ParsedHttpUrl, std::string> parse_http_url(std::string_view raw) {

@@ -1,0 +1,9 @@
+import mcpplibs.mplugin.cmdline;
+
+int main() {
+    mcpplibs::mplugin::cmdline::options o;
+    o.app = "noema";
+    o.module_name = "noema.skills";
+    o.name_space = "noema::skills";
+    return mcpplibs::mplugin::cmdline::embed(o) ? 0 : 1;
+}

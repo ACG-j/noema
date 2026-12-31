@@ -1,17 +1,19 @@
 module noema.model;
 
 import std;
+import mcpplibs.os.dirs;
+import mcpplibs.os.env;
 
 namespace noema::model {
 
 namespace {
 
-std::optional<std::string> non_empty_env(const char* name) {
-    const char* value = std::getenv(name);
-    if (!value || *value == '\0') {
+std::optional<std::string> non_empty_env(std::string_view name) {
+    auto value = mcpplibs::os::env::get(name);
+    if (!value || value->empty()) {
         return std::nullopt;
     }
-    return std::string{value};
+    return value;
 }
 
 bool is_valid_web_dist(const std::filesystem::path& dir) {
@@ -49,22 +51,30 @@ std::optional<std::filesystem::path> find_xlings_web_dist(const std::filesystem:
 
 }  // namespace
 
-std::filesystem::path default_user_config_path() {
-    if (auto xdg = non_empty_env("XDG_CONFIG_HOME")) {
-        return std::filesystem::path{*xdg} / "noema" / "config.json";
+std::filesystem::path expand_home_path(std::string_view raw) {
+    if (raw == "~") {
+        if (auto home = mcpplibs::os::dirs::home()) {
+            return *home;
+        }
     }
-    if (auto home = non_empty_env("HOME")) {
-        return std::filesystem::path{*home} / ".config" / "noema" / "config.json";
+    if (raw.starts_with("~/") || raw.starts_with("~\\")) {
+        if (auto home = mcpplibs::os::dirs::home()) {
+            return *home / raw.substr(2);
+        }
+    }
+    return std::filesystem::path{raw};
+}
+
+std::filesystem::path default_user_config_path() {
+    if (auto cfg = mcpplibs::os::dirs::config()) {
+        return *cfg / "noema" / "config.json";
     }
     return "config/noema.json";
 }
 
 std::filesystem::path default_user_state_dir() {
-    if (auto xdg = non_empty_env("XDG_STATE_HOME")) {
-        return std::filesystem::path{*xdg} / "noema";
-    }
-    if (auto home = non_empty_env("HOME")) {
-        return std::filesystem::path{*home} / ".local" / "state" / "noema";
+    if (auto state = mcpplibs::os::dirs::state()) {
+        return *state / "noema";
     }
     return ".";
 }
@@ -80,19 +90,22 @@ std::filesystem::path detect_web_dist_dir(std::string_view argv0) {
         }
     }
 
-    if (!argv0.empty()) {
+    std::filesystem::path exe_path;
+    if (auto img = mcpplibs::os::env::image(); img && !img->empty()) {
+        exe_path = *img;
+    } else if (!argv0.empty()) {
+        exe_path = std::filesystem::path{argv0};
+    }
+    if (exe_path.has_parent_path()) {
         std::error_code ec;
-        std::filesystem::path exe_path{argv0};
-        if (exe_path.has_parent_path()) {
-            auto exe_dir = std::filesystem::weakly_canonical(exe_path.parent_path(), ec);
-            if (!ec) {
-                for (const auto& rel : {std::filesystem::path{"web/dist"},
-                                        std::filesystem::path{"../web/dist"},
-                                        std::filesystem::path{"../apps/web/dist"}}) {
-                    auto candidate = exe_dir / rel;
-                    if (is_valid_web_dist(candidate)) {
-                        return candidate;
-                    }
+        auto exe_dir = std::filesystem::weakly_canonical(exe_path.parent_path(), ec);
+        if (!ec) {
+            for (const auto& rel : {std::filesystem::path{"web/dist"},
+                                    std::filesystem::path{"../web/dist"},
+                                    std::filesystem::path{"../apps/web/dist"}}) {
+                auto candidate = exe_dir / rel;
+                if (is_valid_web_dist(candidate)) {
+                    return candidate;
                 }
             }
         }
@@ -103,8 +116,8 @@ std::filesystem::path detect_web_dist_dir(std::string_view argv0) {
             return *found;
         }
     }
-    if (auto home = non_empty_env("HOME")) {
-        if (auto found = find_xlings_web_dist(std::filesystem::path{*home} / ".xlings")) {
+    if (auto home = mcpplibs::os::dirs::home()) {
+        if (auto found = find_xlings_web_dist(*home / ".xlings")) {
             return *found;
         }
     }

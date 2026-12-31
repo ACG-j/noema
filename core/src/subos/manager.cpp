@@ -3,6 +3,8 @@ module noema.subos;
 import std;
 import noema.process;
 import mcpplibs.mwrap.boost.asio;
+import mcpplibs.os.dirs;
+import mcpplibs.os.platform;
 
 namespace noema::subos {
 
@@ -15,15 +17,9 @@ std::string resolve_xlings_bin(std::string_view preferred) {
         return std::string{name};
     }
     if (name == "xlings") {
-#ifdef _WIN32
-        const char* home = std::getenv("USERPROFILE");
-        const char* bin_name = "xlings.exe";
-#else
-        const char* home = std::getenv("HOME");
-        const char* bin_name = "xlings";
-#endif
-        if (home && *home != '\0') {
-            std::filesystem::path candidate = std::filesystem::path{home} / ".xlings" / "bin" / bin_name;
+        const char* bin_name = (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? "xlings.exe" : "xlings";
+        if (auto home = mcpplibs::os::dirs::home()) {
+            std::filesystem::path candidate = *home / ".xlings" / "bin" / bin_name;
             std::error_code ec;
             if (std::filesystem::exists(candidate, ec)) {
                 return candidate.string();

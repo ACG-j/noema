@@ -408,6 +408,7 @@ std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const IncomingMessage& msg);
 std::expected<IncomingMessage, std::string> parse_incoming_json(std::string_view json_text);
 
+[[nodiscard]] std::filesystem::path expand_home_path(std::string_view raw);
 [[nodiscard]] std::filesystem::path default_user_config_path();
 [[nodiscard]] std::filesystem::path default_user_state_dir();
 [[nodiscard]] std::filesystem::path detect_web_dist_dir(std::string_view argv0 = {});
