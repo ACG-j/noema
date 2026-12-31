@@ -14,6 +14,7 @@ std::string find_host_binary(std::string_view name);
 bool parse_miyu_hosts(std::string_view json_text, std::vector<std::string>& out);
 bool parse_miyu_ports(std::string_view json_text, std::vector<std::uint16_t>& out);
 bool subos_exists(std::string_view name);
+void probe_xlings_deepsuki(const std::string& xlings_path, noema::model::SetupXlingsProbe& out);
 bool is_miyu_im_installed(const std::string& miyu_cmd, std::string_view subos_name = {});
 noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config);
 
@@ -249,12 +250,20 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
             std::string next_route = "#/services";
             if (apply_req.channel_platform == "qq" && apply_req.channel_backend == "deepsuki") {
                 bool subos_ok = detail::subos_exists("noema-qq-deepsuki");
+                noema::model::SetupXlingsProbe xlings_probe{};
+                if (has_xlings) {
+                    detail::probe_xlings_deepsuki(xlings, xlings_probe);
+                }
                 std::error_code ec;
                 bool unit_ok = std::filesystem::exists(detail::expand_home_pv("~/.config/systemd/user/noema-qq-deepsuki.service"), ec);
                 std::string env_path = "~/.local/state/noema/subos/qq-deepsuki/env";
                 bool has_env = std::filesystem::exists(detail::expand_home_pv(env_path), ec);
 
-                if (!subos_ok && apply_req.deploy_missing) {
+                if (subos_ok) {
+                    state->push_step("deepsuki", "ok", "检测到已部署 noema-qq-deepsuki SubOS，直接纳管");
+                } else if (xlings_probe.deepsuki_installed) {
+                    state->push_step("deepsuki", "ok", "检测到已通过 xlings 安装 deepsuki-qqnt " + xlings_probe.deepsuki_version);
+                } else if (apply_req.deploy_missing) {
                     if (!has_xlings) {
                         return fail("deepsuki", "未找到 xlings，无法自动安装 deepsuki-qqnt");
                     }
@@ -267,8 +276,6 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         return fail("deepsuki", "xlings 安装 deepsuki-qqnt 失败: " + err);
                     }
                     state->push_step("deepsuki", "ok", "已通过 xlings 安装 deepsuki-qqnt");
-                } else if (subos_ok) {
-                    state->push_step("deepsuki", "ok", "检测到已部署 noema-qq-deepsuki SubOS，直接纳管");
                 } else {
                     state->push_step("deepsuki", "warn", "未检测到 noema-qq-deepsuki，已登记服务项（待部署）");
                 }
@@ -439,13 +446,18 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         }
                     }
                 } else {
-                    auto im_inst = noema::process::run_capture(
-                        maybe_subos(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install --yes im"}));
-                    if (!im_inst || im_inst->exit_code != 0) {
-                        std::string err = !im_inst ? im_inst.error() : detail::trim_pv(im_inst->stderr_text.empty() ? im_inst->stdout_text : im_inst->stderr_text);
-                        return fail("miyu_im_pkg", "SubOS 内安装 im 插件失败: " + err);
+                    if (!detail::is_miyu_im_installed("", subos_name)) {
+                        state->push_step("miyu_im_pkg", "running", "正在 SubOS 内安装 im 插件...");
+                        auto im_inst = noema::process::run_capture(
+                            maybe_subos(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install --yes im"}));
+                        if (!im_inst || im_inst->exit_code != 0) {
+                            std::string err = !im_inst ? im_inst.error() : detail::trim_pv(im_inst->stderr_text.empty() ? im_inst->stdout_text : im_inst->stderr_text);
+                            return fail("miyu_im_pkg", "SubOS 内安装 im 插件失败: " + err);
+                        }
+                        state->push_step("miyu_im_pkg", "ok", "已在 SubOS 内安装 im 插件");
+                    } else {
+                        state->push_step("miyu_im_pkg", "ok", "SubOS 内 Miyu im 插件已安装");
                     }
-                    state->push_step("miyu_im_pkg", "ok", "已在 SubOS 内安装 im 插件");
                     std::string port_json = "[" + std::to_string(apply_req.deepsuki_port) + "]";
                     (void)noema::process::run_capture(maybe_subos(
                         subos_name, "sh",

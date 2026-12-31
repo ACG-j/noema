@@ -44,7 +44,7 @@ UTest glaze_config_roundtrip{"AppConfig Glaze JSON round-trip", tag{"model"}, []
     expect(eq(decoded->agents[0].kind, std::string{"claude_cli"}));
 }};
 
-UTest boost_process_capture{"Boost.Process v2 captures child stdout", tag{"process"}, [] {
+UTest boost_process_capture{"noema.process captures child stdout", tag{"process"}, [] {
     expect(gt(noema::process::current_pid(), static_cast<std::uint64_t>(0)));
     auto res = noema::process::run_capture(noema::process::RunSpec{
         .executable = "sh",

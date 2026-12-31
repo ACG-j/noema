@@ -65,6 +65,16 @@ std::filesystem::path expand_home_path(std::string_view raw) {
     return std::filesystem::path{raw};
 }
 
+std::filesystem::path xlings_home_dir() {
+    if (auto xlings_home = non_empty_env("XLINGS_HOME")) {
+        return std::filesystem::path{*xlings_home};
+    }
+    if (auto home = mcpplibs::os::dirs::home()) {
+        return *home / ".xlings";
+    }
+    return {};
+}
+
 std::filesystem::path default_user_config_path() {
     if (auto cfg = mcpplibs::os::dirs::config()) {
         return *cfg / "noema" / "config.json";
@@ -111,13 +121,8 @@ std::filesystem::path detect_web_dist_dir(std::string_view argv0) {
         }
     }
 
-    if (auto xlings_home = non_empty_env("XLINGS_HOME")) {
-        if (auto found = find_xlings_web_dist(*xlings_home)) {
-            return *found;
-        }
-    }
-    if (auto home = mcpplibs::os::dirs::home()) {
-        if (auto found = find_xlings_web_dist(*home / ".xlings")) {
+    if (auto xh = xlings_home_dir(); !xh.empty()) {
+        if (auto found = find_xlings_web_dist(xh)) {
             return *found;
         }
     }
