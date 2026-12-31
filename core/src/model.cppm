@@ -239,6 +239,7 @@ struct VersionsSnapshot {
 
 struct VersionUpdateRequest {
     bool refresh_index{true};
+    bool upgrade_core{true};
     bool upgrade_plugins{false};
     bool restart_after_update{true};
 };
@@ -246,12 +247,14 @@ struct VersionUpdateRequest {
 struct VersionUpdateResult {
     bool ok{false};
     std::string id{};
+    bool updated{false};
     std::string before_version{};
     std::string after_version{};
     bool restarted{false};
     std::string restart_detail{};
     std::string output{};
     std::string error{};
+    std::vector<SetupStepResult> steps{};
 };
 
 struct ServiceLogsResponse {
