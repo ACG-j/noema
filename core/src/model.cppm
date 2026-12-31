@@ -140,11 +140,24 @@ struct SetupXlingsProbe {
     bool deepsuki_available{false};
     bool deepsuki_installed{false};
     std::string deepsuki_version{};
+    bool miyu_available{false};
+    bool miyu_installed{false};
+    std::string miyu_version{};
+};
+
+struct SetupSubosPrereqProbe {
+    bool bwrap_available{false};
+    std::string bwrap_path{};
+    bool pasta_available{false};
+    std::string pasta_path{};
+    bool ready{false};
+    std::string missing_hint{};
 };
 
 struct SetupMiyuProbe {
     bool host_installed{false};
     std::string host_path{};
+    std::string install_source{};  // "xlings" | "host" | "subos" | ""
     std::string version{};
     bool im_installed{false};
     bool im_running{false};
@@ -180,6 +193,7 @@ struct SetupCliAgentProbe {
 
 struct SetupProbe {
     SetupXlingsProbe xlings{};
+    SetupSubosPrereqProbe subos_prereq{};
     SetupMiyuProbe miyu{};
     SetupBackendProbe deepsuki{};
     std::vector<SetupBackendProbe> backends{};
@@ -261,6 +275,22 @@ struct ServiceLogsResponse {
     std::string id{};
     std::string source{};
     std::string content{};
+};
+
+struct RuntimeUpgradeRequest {
+    std::string version{};
+    bool restart{true};
+};
+
+struct RuntimeUpgradeResponse {
+    bool ok{false};
+    std::string id{};
+    std::string target_version{};
+    std::string binary_path{};
+    std::string backup_path{};
+    std::vector<std::string> restarted_services{};
+    std::string detail{};
+    std::string error{};
 };
 
 struct AppConfig {
@@ -443,6 +473,8 @@ std::expected<std::string, std::string> to_json(const ServiceBindingRequest& req
 std::expected<std::string, std::string> to_json(const ServiceBindingResponse& resp);
 std::expected<std::string, std::string> to_json(const ServiceLogsResponse& logs);
 std::expected<ServiceLogsResponse, std::string> parse_service_logs_json(std::string_view json_text);
+std::expected<RuntimeUpgradeRequest, std::string> parse_runtime_upgrade_json(std::string_view json_text);
+std::expected<std::string, std::string> to_json(const RuntimeUpgradeResponse& resp);
 std::expected<std::string, std::string> to_json(const SetupProbe& probe);
 std::expected<SetupProbe, std::string> parse_setup_probe_json(std::string_view json_text);
 std::expected<SetupApplyRequest, std::string> parse_setup_apply_json(std::string_view json_text);

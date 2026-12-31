@@ -12,6 +12,7 @@ std::string trim_pv(std::string_view s);
 std::filesystem::path expand_home_pv(std::string_view raw);
 std::string find_host_binary(std::string_view name);
 bool subos_exists(std::string_view name);
+bool is_xlings_miyu_path(std::string_view path);
 
 int compare_versions(std::string_view a, std::string_view b);
 
@@ -78,7 +79,8 @@ void run_miyu_update(
     const noema::model::VersionUpdateRequest& req,
     const std::string& cmd,
     const std::string& subos,
-    const std::function<std::string()>& probe_core_version);
+    const std::function<std::string()>& probe_core_version,
+    const std::function<std::expected<std::string, std::string>()>& upgrade_core_override);
 
 struct GhLatestRelease {
     std::optional<std::string> tag_name{};
@@ -210,15 +212,40 @@ std::string read_runtime_deepsuki_version() {
     return *st.napcat->version;
 }
 
-noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppConfig& cfg, bool fetch_remote = true) {
+noema::process::RunSpec xlings_spec(const std::string& xlings, std::vector<std::string> args) {
+    return {.executable = xlings, .args = std::move(args), .working_dir = detail::expand_home_pv("~")};
+}
+
+noema::model::ComponentVersionInfo probe_miyu_version(
+    const noema::model::AppConfig& cfg, bool fetch_remote = true, bool refresh_index = false) {
     noema::model::ComponentVersionInfo info{
         .id = "miyu",
         .label = "Miyu",
         .release_url = "https://github.com/miyu-agent/miyu/releases",
     };
     auto [cmd, subos] = find_miyu_target(cfg);
+    if (subos.empty()) {
+        auto resolved = (cmd.empty() || cmd == "miyu") ? detail::find_host_binary("miyu") : cmd;
+        if (!resolved.empty()) cmd = resolved;
+        auto xlings = noema::subos::resolve_xlings_bin("xlings");
+        if (noema::process::find_executable(xlings).has_value() && (cmd.empty() || detail::is_xlings_miyu_path(cmd))) {
+            if (refresh_index) (void)noema::process::run_capture(xlings_spec(xlings, {"update"}));
+            if (auto raw = noema::process::run_capture(xlings_spec(xlings, {"info", "miyu-agent:miyu"}));
+                raw && raw->exit_code == 0) {
+                auto parsed = detail::parse_xlings_deepsuki_info(raw->stdout_text);
+                info.index_version = strip_leading_v(parsed.index_version);
+                if (parsed.installed) {
+                    info.installed = true;
+                    info.source = "xlings";
+                    info.current_version = strip_leading_v(parsed.current_version);
+                    info.can_auto_update = true;
+                    info.update_hint = "xlings 管理（miyu-agent:miyu）";
+                }
+            }
+        }
+    }
     bool has_target = !subos.empty() ? detail::subos_exists(subos) : !cmd.empty();
-    if (has_target) {
+    if (!info.installed && has_target) {
         auto chk = noema::process::run_capture(
             detail::miyu_run_spec(cmd, subos, "upgrade --check --format json", {"upgrade", "--check", "--format", "json"}));
         if (chk && chk->exit_code == 0) {
@@ -255,34 +282,33 @@ noema::model::ComponentVersionInfo probe_miyu_version(const noema::model::AppCon
                 info.can_auto_update = true;
             }
         }
-        if (info.installed && fetch_remote) {
-            auto imv = noema::process::run_capture(detail::miyu_run_spec(cmd, subos, "im -V", {"im", "-V"}));
-            if (imv && imv->exit_code == 0) {
-                auto t = detail::trim_pv(imv->stdout_text);
-                if (t.starts_with("miyu ")) t = detail::trim_pv(t.substr(5));
-                info.plugin_version = t;
-            }
+    }
+    if (info.installed && fetch_remote) {
+        auto imv = noema::process::run_capture(detail::miyu_run_spec(cmd, subos, "im -V", {"im", "-V"}));
+        if (imv && imv->exit_code == 0) {
+            auto t = detail::trim_pv(imv->stdout_text);
+            if (t.starts_with("miyu ")) t = detail::trim_pv(t.substr(5));
+            info.plugin_version = t;
         }
     }
     if (fetch_remote) {
         if (auto gh = fetch_github_latest("miyu-agent/miyu"); gh && gh->tag_name) {
-            if (info.latest_version.empty()) {
-                info.latest_version = strip_leading_v(*gh->tag_name);
-            }
+            if (info.latest_version.empty()) info.latest_version = strip_leading_v(*gh->tag_name);
             if (gh->html_url) info.release_url = *gh->html_url;
             if (gh->body) info.release_notes = cap_notes(*gh->body);
         } else if (!gh && info.latest_version.empty()) {
-            info.error = gh.error();
+            if (!info.index_version.empty()) info.latest_version = info.index_version;
+            else info.error = gh.error();
         }
     }
     if (info.installed && !info.current_version.empty() && !info.latest_version.empty()) {
         info.update_available = detail::compare_versions(info.latest_version, info.current_version) > 0;
     }
+    if (info.source == "xlings" && !info.index_version.empty() && !info.latest_version.empty() &&
+        detail::compare_versions(info.latest_version, info.index_version) > 0) {
+        info.update_hint = "xlings 索引当前为 " + info.index_version + "，更新前会先刷新索引";
+    }
     return info;
-}
-
-noema::process::RunSpec xlings_spec(const std::string& xlings, std::vector<std::string> args) {
-    return {.executable = xlings, .args = std::move(args), .working_dir = detail::expand_home_pv("~")};
 }
 
 noema::model::ComponentVersionInfo probe_deepsuki_version(bool refresh_index) {
@@ -406,7 +432,7 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
         noema::model::VersionsSnapshot snap{
             .components = {
                 probe_noema_version(refresh),
-                probe_miyu_version(cfg_copy),
+                probe_miyu_version(cfg_copy, true, refresh),
                 probe_deepsuki_version(refresh),
             },
             .checked_at_ms = now_ms_va(),
@@ -477,9 +503,23 @@ HttpResponseData ControlServer::handle_versions(const HttpRequestData& request, 
                                 before.update_hint.empty() ? "请使用外部包管理器更新 Miyu" : before.update_hint);
             }
             auto [cmd, subos] = find_miyu_target(cfg_copy);
+            std::function<std::expected<std::string, std::string>()> xlings_upgrade{};
+            if (before.source == "xlings") {
+                xlings_upgrade = [&]() -> std::expected<std::string, std::string> {
+                    auto xlings = noema::subos::resolve_xlings_bin("xlings");
+                    if (req->refresh_index) (void)noema::process::run_capture(xlings_spec(xlings, {"update"}));
+                    auto target_ver = probe_miyu_version(cfg_copy, false).index_version;
+                    std::string pkg = target_ver.empty() ? "miyu-agent:miyu@latest" : ("miyu-agent:miyu@" + target_ver);
+                    auto up = noema::process::run_capture(xlings_spec(xlings, {"install", "-g", "-u", pkg, "--yes"}));
+                    if (!up || up->exit_code != 0) {
+                        return std::unexpected(!up ? up.error() : detail::trim_pv(up->stderr_text.empty() ? up->stdout_text : up->stderr_text));
+                    }
+                    return detail::trim_pv(up->stdout_text);
+                };
+            }
             detail::run_miyu_update(result, cfg_copy, *req, cmd, subos, [&] {
                 return probe_miyu_version(cfg_copy, false).current_version;
-            });
+            }, xlings_upgrade);
             if (!result.ok) {
                 log("error", "versions", "miyu update failed: " + result.error);
                 auto encoded = noema::model::to_json(result);

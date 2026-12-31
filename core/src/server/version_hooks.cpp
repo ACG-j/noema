@@ -317,7 +317,8 @@ void run_miyu_update(
     const noema::model::VersionUpdateRequest& req,
     const std::string& cmd,
     const std::string& subos,
-    const std::function<std::string()>& probe_core_version) {
+    const std::function<std::string()>& probe_core_version,
+    const std::function<std::expected<std::string, std::string>()>& upgrade_core_override = {}) {
     bool has_cmd_miyu_im = std::ranges::any_of(cfg.services, [](const auto& s) {
         return s.id == "miyu_im" && s.kind == "command" && !s.restart_args.empty();
     });
@@ -347,13 +348,25 @@ void run_miyu_update(
     bool core_ok = true;
     bool core_updated = false;
     if (req.upgrade_core) {
-        auto up = noema::process::run_capture(miyu_run_spec(cmd, subos, "upgrade --yes", {"upgrade", "--yes"}));
-        if (!up || up->exit_code != 0) {
-            result.steps.push_back({.step = "core", .status = "error", .detail = process_error_text(up)});
-            result.error = build_update_error_summary(result.steps);
-            return;
+        std::string core_out;
+        if (upgrade_core_override) {
+            auto up = upgrade_core_override();
+            if (!up) {
+                result.steps.push_back({.step = "core", .status = "error", .detail = up.error()});
+                result.error = build_update_error_summary(result.steps);
+                return;
+            }
+            core_out = std::move(*up);
+        } else {
+            auto up = noema::process::run_capture(miyu_run_spec(cmd, subos, "upgrade --yes", {"upgrade", "--yes"}));
+            if (!up || up->exit_code != 0) {
+                result.steps.push_back({.step = "core", .status = "error", .detail = process_error_text(up)});
+                result.error = build_update_error_summary(result.steps);
+                return;
+            }
+            core_out = std::move(up->stdout_text);
         }
-        append_output(result.output, up->stdout_text);
+        append_output(result.output, core_out);
         result.after_version = probe_core_version();
         bool before_empty = trim_pv(result.before_version).empty();
         bool after_empty = trim_pv(result.after_version).empty();

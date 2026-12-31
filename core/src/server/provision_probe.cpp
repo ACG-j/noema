@@ -114,10 +114,17 @@ bool subos_exists(std::string_view name) {
     return std::filesystem::is_directory(xh / "subos" / name, ec);
 }
 
-void probe_xlings_deepsuki(const std::string& xlings_path, noema::model::SetupXlingsProbe& out) {
+struct XlingsPkgStatus {
+    bool available{false};
+    bool installed{false};
+    std::string version{};
+};
+
+XlingsPkgStatus probe_xlings_package(const std::string& xlings_path, std::string_view pkg_id) {
+    XlingsPkgStatus out{};
     auto info = noema::process::run_capture(
-        {.executable = xlings_path, .args = {"info", "xim:deepsuki-qqnt"}, .working_dir = expand_home_pv("~")});
-    if (!info || info->exit_code != 0) return;
+        {.executable = xlings_path, .args = {"info", std::string{pkg_id}}, .working_dir = expand_home_pv("~")});
+    if (!info || info->exit_code != 0) return out;
     std::istringstream iss{info->stdout_text};
     std::string line;
     while (std::getline(iss, line)) {
@@ -125,18 +132,75 @@ void probe_xlings_deepsuki(const std::string& xlings_path, noema::model::SetupXl
         if (t.starts_with("available ")) {
             auto val = trim_pv(t.substr(10));
             auto end = val.find_first_of(", \t");
-            out.deepsuki_available = true;
-            out.deepsuki_version = end == std::string::npos ? val : val.substr(0, end);
+            out.available = true;
+            out.version = end == std::string::npos ? val : val.substr(0, end);
         } else if (t.starts_with("aliases ") && t.find("latest -> ") != std::string::npos) {
             auto pos = t.find("latest -> ") + 10;
             auto val = trim_pv(t.substr(pos));
             auto end = val.find_first_of(", \t");
-            out.deepsuki_available = true;
-            out.deepsuki_version = end == std::string::npos ? val : val.substr(0, end);
+            out.available = true;
+            out.version = end == std::string::npos ? val : val.substr(0, end);
         } else if (t.starts_with("selected installed") && t.find("yes") != std::string::npos) {
-            out.deepsuki_installed = true;
+            out.installed = true;
         }
     }
+    return out;
+}
+
+void probe_xlings_deepsuki(const std::string& xlings_path, noema::model::SetupXlingsProbe& out) {
+    auto ds = probe_xlings_package(xlings_path, "xim:deepsuki-qqnt");
+    out.deepsuki_available = ds.available;
+    out.deepsuki_installed = ds.installed;
+    out.deepsuki_version = std::move(ds.version);
+}
+
+void probe_xlings_miyu(const std::string& xlings_path, noema::model::SetupXlingsProbe& out) {
+    auto mi = probe_xlings_package(xlings_path, "miyu-agent:miyu");
+    out.miyu_available = mi.available;
+    out.miyu_installed = mi.installed;
+    out.miyu_version = std::move(mi.version);
+}
+
+noema::model::SetupSubosPrereqProbe probe_subos_prereq() {
+    noema::model::SetupSubosPrereqProbe out{};
+    out.bwrap_path = find_host_binary("bwrap");
+    out.bwrap_available = !out.bwrap_path.empty();
+    out.pasta_path = find_host_binary("pasta");
+    out.pasta_available = !out.pasta_path.empty();
+    out.ready = out.bwrap_available && out.pasta_available;
+    if (!out.ready) {
+        std::vector<std::string> missing;
+        std::vector<std::string> apt_pkgs;
+        std::vector<std::string> pac_pkgs;
+        if (!out.bwrap_available) {
+            missing.emplace_back("bwrap");
+            apt_pkgs.emplace_back("bubblewrap");
+            pac_pkgs.emplace_back("bubblewrap");
+        }
+        if (!out.pasta_available) {
+            missing.emplace_back("pasta");
+            apt_pkgs.emplace_back("passt");
+            pac_pkgs.emplace_back("passt");
+        }
+        auto join = [](const std::vector<std::string>& v, std::string_view sep) {
+            std::string s;
+            for (std::size_t i = 0; i < v.size(); ++i) {
+                if (i > 0) s += sep;
+                s += v[i];
+            }
+            return s;
+        };
+        out.missing_hint = "缺少 " + join(missing, "、") +
+                           "（Ubuntu/Debian: sudo apt install " + join(apt_pkgs, " ") +
+                           "；Arch: sudo pacman -S " + join(pac_pkgs, " ") + "）";
+    }
+    return out;
+}
+
+bool is_xlings_miyu_path(std::string_view path) {
+    return path.find("miyu-agent-x-miyu") != std::string_view::npos ||
+           path.find("subos/default/bin/miyu") != std::string_view::npos ||
+           path.find(".xlings/") != std::string_view::npos;
 }
 
 bool is_miyu_im_installed(const std::string& miyu_cmd, std::string_view subos_name = {}) {
@@ -166,7 +230,8 @@ bool is_miyu_im_installed(const std::string& miyu_cmd, std::string_view subos_na
 noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config) {
     noema::model::SetupProbe probe{};
 
-    // 1. xlings & xim:deepsuki-qqnt
+    // 1. xlings, xim:deepsuki-qqnt, miyu-agent:miyu & SubOS prereqs
+    probe.subos_prereq = probe_subos_prereq();
     auto xlings_path = noema::subos::resolve_xlings_bin("xlings");
     if (noema::process::find_executable(xlings_path).has_value()) {
         probe.xlings.available = true;
@@ -175,6 +240,7 @@ noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config
             probe.xlings.version = trim_pv(ver->stdout_text);
         }
         probe_xlings_deepsuki(xlings_path, probe.xlings);
+        probe_xlings_miyu(xlings_path, probe.xlings);
     }
 
     // 2. Miyu (host + subos)
@@ -225,6 +291,13 @@ noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config
         if (probe.miyu.subos_installed && !probe.miyu.im_installed) {
             probe.miyu.im_installed = is_miyu_im_installed("", probe.miyu.subos_name);
         }
+    }
+    if (probe.xlings.miyu_installed && (probe.miyu.host_path.empty() || is_xlings_miyu_path(probe.miyu.host_path))) {
+        probe.miyu.install_source = "xlings";
+    } else if (probe.miyu.host_installed) {
+        probe.miyu.install_source = "host";
+    } else if (probe.miyu.subos_installed) {
+        probe.miyu.install_source = "subos";
     }
 
     // 3. OneBot / DeepSuki backends (multi-instance aware)

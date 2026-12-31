@@ -14,11 +14,15 @@ export function renderSetupView(state: AppState): string {
   const dsXlings = probe?.xlings.deepsuki_installed ?? false;
 
   const miyuInstalled = miyuHost || miyuSubos;
+  const miyuXlings = probe?.xlings.miyu_available ?? false;
+  const subosPrereqOk = probe?.subos_prereq?.ready ?? true;
   const miyuDetail = miyuHost
-    ? `${escapeHtml(probe?.miyu.version || "")}${probe?.miyu.im_installed ? " · im" : ""}`
+    ? `${escapeHtml(probe?.miyu.version || "")}${probe?.miyu.install_source === "xlings" ? " · xlings" : ""}${probe?.miyu.im_installed ? " · im" : ""}`
     : miyuSubos
       ? `SubOS · ${escapeHtml(probe?.miyu.subos_name || "noema-miyu")}${probe?.miyu.im_installed ? " · im" : ""}`
-      : "官方脚本";
+      : miyuXlings
+        ? `xlings miyu-agent:miyu ${escapeHtml(probe?.xlings.miyu_version || "")}`
+        : "官方脚本";
   const agentCards = [
     `
       <button type="button" class="opt ${chosen === "miyu" ? "selected" : ""}" data-setup-agent="miyu">
@@ -55,10 +59,11 @@ export function renderSetupView(state: AppState): string {
               <input type="radio" name="miyu_mode" value="subos" ${state.setupMiyuMode === "subos" ? "checked" : ""} />
               <div>
                 <strong style="color:var(--text);font-size:12.5px">SubOS 隔离</strong>
-                <div class="muted">${miyuSubos ? "noema-miyu 已存在" : xlingsOk ? "新建 noema-miyu" : "需安装 xlings"}</div>
+                <div class="muted">${miyuSubos ? "noema-miyu 已存在" : !xlingsOk ? "需安装 xlings" : !subosPrereqOk ? "缺少 bwrap/pasta" : "新建 noema-miyu"}</div>
               </div>
             </label>
           </div>
+          ${!subosPrereqOk && probe?.subos_prereq?.missing_hint ? `<div class="notice-bar err" style="margin:10px 0 0">${escapeHtml(probe.subos_prereq.missing_hint)}</div>` : ""}
         </section>`
       : "";
 
@@ -97,6 +102,7 @@ export function renderSetupView(state: AppState): string {
         </div>
         <div class="muted">${dsReady ? escapeHtml(probe?.deepsuki.subos_name || "noema-qq-deepsuki") : xlingsOk ? `xim:deepsuki-qqnt ${escapeHtml(probe?.xlings.deepsuki_version || "")}` : "未检测到 xlings"}</div>
       </div>
+      ${chosen !== "miyu" && !subosPrereqOk && probe?.subos_prereq?.missing_hint ? `<div class="notice-bar err" style="margin:10px 0 0">${escapeHtml(probe.subos_prereq.missing_hint)}</div>` : ""}
     </section>
 
     <section class="section">

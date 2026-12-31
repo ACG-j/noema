@@ -331,6 +331,10 @@ int cmd_doctor(const ParsedArgs& parsed) {
     }
     std::println("config:   {}", cfg_path.empty() ? "(defaults, run 'noema init')" : cfg_path.string());
     std::println("xlings:   {}", probe->xlings.available ? probe->xlings.version : "not found");
+    std::println("subos:    bwrap={} pasta={}{}",
+                 probe->subos_prereq.bwrap_available ? "ok" : "missing",
+                 probe->subos_prereq.pasta_available ? "ok" : "missing",
+                 probe->subos_prereq.missing_hint.empty() ? "" : ("  (" + probe->subos_prereq.missing_hint + ")"));
     std::println("miyu:     {}{}",
                  probe->miyu.host_installed ? probe->miyu.version : "not installed",
                  probe->miyu.host_installed ? (probe->miyu.im_installed ? " (im installed)" : " (im missing)") : "");

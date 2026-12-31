@@ -7,8 +7,10 @@ Miyu 自带完整的 `miyu-im` 群聊内核，Noema 不在中间插转发层，�
 1. 启动控制台：`noema init && noema serve`
 2. 浏览器打开 `http://127.0.0.1:8787/#/setup`
 3. 选择 **Miyu**（本机已有可直接纳管，或选 `noema-miyu` SubOS 隔离部署）和 **QQ · DeepSuki**
-4. 点击执行，Noema 会自动检查/安装缺失组件、对齐 `im.qq.hosts` / `im.qq.ports` 与反向 WS 地址（默认仅监听 `127.0.0.1:8301`）
-5. 进入对应实例管理页，直接扫码登录 QQ、查看签名服务健康状态、联系人与日志
+4. 点击执行，Noema 会自动检查/安装缺失组件（索引含 `miyu-agent:miyu` 时优先走 `xlings`，否则回退官方脚本）、对齐 `im.qq.hosts` / `im.qq.ports` 与反向 WS 地址（默认仅监听 `127.0.0.1:8301`）
+5. 进入对应实例管理页，直接扫码登录 QQ、查看签名服务健康状态、联系人与日志；后续需要升级隔离 SubOS 里的 `qqnt_onebot` 运行副本时，可在实例详情页点击「升级运行副本」（校验 SHA-256 并自动备份，不碰 `data/` 和登录态）
+
+> **Linux SubOS 前置依赖**：隔离模式（`--sandbox private --net nat`）需要宿主机安装 `bwrap` 与 `pasta`（Ubuntu/Debian：`sudo apt install bubblewrap passt`；Arch：`sudo pacman -S bubblewrap passt`）。可用 `noema doctor` 提前检查。
 
 ## 方式 B：通用 ACP 助手桥接（如 `dsh` / `agy`）
 

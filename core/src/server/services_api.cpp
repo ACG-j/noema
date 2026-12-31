@@ -402,6 +402,10 @@ HttpResponseData ControlServer::handle_services(const HttpRequestData& request, 
         return handle_service_binding(id, request);
     }
 
+    if (segs.size() == 5 && segs[4] == "upgrade-runtime") {
+        return handle_service_upgrade_runtime(*it, request);
+    }
+
     if (segs.size() >= 6 && segs[4] == "backend") {
         return handle_service_backend(*it, request, match);
     }
