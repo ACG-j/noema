@@ -90,10 +90,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Resolve xlings and mcpp versions
+        id: versions
+        shell: bash
+        run: |
+          latest_tag() {
+            git ls-remote --tags --refs "https://github.com/$1" \
+              | sed -n 's#.*refs/tags/v\([0-9][0-9.]*\)$#\1#p' \
+              | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1
+          }
+          xlings="$(latest_tag openxlings/xlings)"
+          mcpp="$(latest_tag mcpp-community/mcpp)"
+          test -n "$xlings" && test -n "$mcpp"
+          echo "xlings=$xlings" >> "$GITHUB_OUTPUT"
+          echo "mcpp=$mcpp" >> "$GITHUB_OUTPUT"
+
+      - name: Cache mcpp and xlings (OpenKAL)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.xlings
+            ~/.mcpp
+          key: setup-mcpp-openkal-${{ runner.os }}-${{ runner.arch }}-xl${{ steps.versions.outputs.xlings }}-${{ steps.versions.outputs.mcpp }}-${{ hashFiles('mcpp.lock') }}
+          restore-keys: |
+            setup-mcpp-openkal-${{ runner.os }}-${{ runner.arch }}-xl${{ steps.versions.outputs.xlings }}-${{ steps.versions.outputs.mcpp }}-
+            setup-mcpp-openkal-${{ runner.os }}-${{ runner.arch }}-
+            setup-mcpp-${{ runner.os }}-${{ runner.arch }}-
+
       - uses: mcpp-community/setup-mcpp@v1
         with:
           mirror: GLOBAL
-          cache: true
+          xlings-version: ${{ steps.versions.outputs.xlings }}
+          cache: false
 
       - name: Pack x86_64 + aarch64 OpenKAL bundle
         run: mcpp pack noema --target x86_64-openkal --target aarch64-openkal --pkg-format okb
