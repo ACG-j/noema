@@ -355,6 +355,9 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
     if (resource == "setup") {
         return handle_setup(request, match);
     }
+    if (resource == "versions") {
+        return handle_versions(request, match);
+    }
     if (resource == "subos") {
         return handle_subos(request, match);
     }

@@ -212,6 +212,42 @@ struct SetupJobStatus {
     std::vector<SetupStepResult> steps{};
 };
 
+struct ComponentVersionInfo {
+    std::string id{};
+    std::string label{};
+    std::string source{};
+    bool installed{false};
+    std::string current_version{};
+    std::string runtime_version{};
+    std::string plugin_version{};
+    std::string latest_version{};
+    std::string index_version{};
+    bool update_available{false};
+    bool can_auto_update{false};
+    std::string update_hint{};
+    std::string release_url{};
+    std::string error{};
+};
+
+struct VersionsSnapshot {
+    std::vector<ComponentVersionInfo> components{};
+    std::int64_t checked_at_ms{0};
+};
+
+struct VersionUpdateRequest {
+    bool refresh_index{true};
+    bool upgrade_plugins{false};
+};
+
+struct VersionUpdateResult {
+    bool ok{false};
+    std::string id{};
+    std::string before_version{};
+    std::string after_version{};
+    std::string output{};
+    std::string error{};
+};
+
 struct ServiceLogsResponse {
     std::string id{};
     std::string source{};
@@ -402,6 +438,9 @@ std::expected<std::string, std::string> to_json(const SetupProbe& probe);
 std::expected<SetupProbe, std::string> parse_setup_probe_json(std::string_view json_text);
 std::expected<SetupApplyRequest, std::string> parse_setup_apply_json(std::string_view json_text);
 std::expected<std::string, std::string> to_json(const SetupJobStatus& status);
+std::expected<std::string, std::string> to_json(const VersionsSnapshot& snapshot);
+std::expected<VersionUpdateRequest, std::string> parse_version_update_json(std::string_view json_text);
+std::expected<std::string, std::string> to_json(const VersionUpdateResult& result);
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const SettingsSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);

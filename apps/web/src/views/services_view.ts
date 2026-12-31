@@ -144,6 +144,47 @@ export function renderServicesView(state: AppState): string {
 
     <section class="section">
       <div class="section-head">
+        <div class="section-title"><h2>版本管理</h2><span>${state.versions.filter((v) => v.update_available).length ? `${state.versions.filter((v) => v.update_available).length} 可更新` : "组件"}</span></div>
+        <button type="button" class="btn btn-ghost btn-sm" id="versions-check-btn" ${state.versionsLoading ? "disabled" : ""}>${ICONS.refresh}<span>${state.versionsLoading ? "检查中…" : "检查更新"}</span></button>
+      </div>
+      ${state.versions.length
+        ? `<div class="flat-list">${state.versions.map((v) => {
+            const busy = state.versionBusyId === v.id;
+            const dotCls = v.error ? "err" : v.update_available ? "warn" : v.installed ? "ok" : "off";
+            const parts: string[] = [];
+            parts.push(v.current_version ? `当前 ${v.current_version}` : (v.installed ? "已安装" : "未安装"));
+            if (v.plugin_version) parts.push(v.plugin_version);
+            if (v.latest_version) parts.push(`最新 ${v.latest_version}`);
+            if (v.source) parts.push(v.source);
+            const sub = [parts.join(" · "), v.update_hint, v.error].filter(Boolean).join(" — ");
+            return `
+              <div class="flat-row">
+                <div class="row-lead">
+                  <i class="dot ${dotCls}"></i>
+                  <div class="row-text col">
+                    <div class="row-title">
+                      <span class="ellipsis">${escapeHtml(v.label)}</span>
+                      ${v.update_available ? `<span class="tag accent">可更新</span>` : ""}
+                    </div>
+                    <span class="row-sub tnum ellipsis" ${v.error ? `style="color:var(--err)"` : ""}>${escapeHtml(sub)}</span>
+                  </div>
+                </div>
+                <div class="actions">
+                  ${v.can_auto_update && (v.update_available || !v.installed)
+                    ? `<button type="button" class="btn btn-sm" data-version-update="${escapeHtml(v.id)}" ${busy ? "disabled" : ""}>${busy ? "更新中…" : (v.installed ? "更新" : "安装")}</button>`
+                    : ""}
+                  ${v.id === "miyu" && v.installed && v.can_auto_update
+                    ? `<button type="button" class="btn btn-ghost btn-sm" data-version-update="miyu" data-upgrade-plugins="1" ${busy ? "disabled" : ""}>更新插件</button>`
+                    : ""}
+                  ${v.release_url ? externalLinkBtn(v.release_url, "发布页") : ""}
+                </div>
+              </div>`;
+          }).join("")}</div>`
+        : `<div class="panel"><span class="muted">${state.versionsLoading ? "正在检测版本…" : "点击右上角检查更新"}</span></div>`}
+    </section>
+
+    <section class="section">
+      <div class="section-head">
         <div class="section-title"><h2>SubOS</h2><span>${state.subosSessions.length} 运行中</span></div>
       </div>
       ${state.subosEntries.length
@@ -165,12 +206,35 @@ export function renderServicesView(state: AppState): string {
   `;
 }
 
-export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb): void {
+export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb, onCheckVersions?: (refresh: boolean) => void): void {
   const scrollToLog = () => {
     window.requestAnimationFrame(() => {
       root.querySelector("#svc-log-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
   };
+
+  root.querySelector<HTMLButtonElement>("#versions-check-btn")?.addEventListener("click", () => {
+    if (onCheckVersions) onCheckVersions(true);
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-version-update]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.versionUpdate!;
+      const upgradePlugins = btn.dataset.upgradePlugins === "1";
+      state.versionBusyId = id;
+      cb.onRerender();
+      void noemaApi
+        .updateVersion(id, { refresh_index: true, upgrade_plugins: upgradePlugins })
+        .then((res) => {
+          state.versionBusyId = null;
+          if (onCheckVersions) onCheckVersions(false);
+          const msg = res.after_version
+            ? `${id} 已更新: ${res.before_version || "-"} -> ${res.after_version}`
+            : `${id} 更新完成`;
+          return cb.onMutated(msg);
+        })
+        .catch((err) => { state.versionBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
+    });
+  });
 
   root.querySelector<HTMLButtonElement>("#services-refresh")?.addEventListener("click", () => {
     void cb.onMutated("已刷新");

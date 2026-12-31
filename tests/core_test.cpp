@@ -411,3 +411,47 @@ UTest service_multi_instance_and_binding{
 
         std::filesystem::remove_all(tmp);
     }};
+
+UTest versions_api_guards_and_codec{
+    "REST /api/v1/versions guards and JSON codecs behave fail-fast", tag{"server"}, [] {
+        noema::model::AppConfig cfg{};
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+
+        auto wrong_method = srv.handle_http_request({.method = "POST", .target = "/api/v1/versions"});
+        expect(eq(wrong_method.status, 405u));
+
+        auto unknown_comp = srv.handle_http_request({.method = "POST", .target = "/api/v1/versions/nope/update", .body = "{}"});
+        expect(eq(unknown_comp.status, 404u));
+
+        auto bad_json = srv.handle_http_request({.method = "POST", .target = "/api/v1/versions/miyu/update", .body = "{bad"});
+        expect(eq(bad_json.status, 400u));
+
+        auto get_only = srv.handle_http_request({.method = "GET", .target = "/api/v1/versions/miyu/update"});
+        expect(eq(get_only.status, 405u));
+
+        auto parsed = noema::model::parse_version_update_json(R"({"refresh_index":false,"upgrade_plugins":true})");
+        expect(parsed.has_value());
+        expect(!parsed->refresh_index);
+        expect(parsed->upgrade_plugins);
+
+        noema::model::VersionsSnapshot snap{
+            .components = {
+                {
+                    .id = "deepsuki",
+                    .label = "DeepSuki QQNT",
+                    .source = "xlings",
+                    .installed = true,
+                    .current_version = "0.4.1",
+                    .latest_version = "0.4.2",
+                    .update_available = true,
+                    .can_auto_update = true,
+                },
+            },
+            .checked_at_ms = 123456,
+        };
+        auto encoded = noema::model::to_json(snap);
+        expect(encoded.has_value());
+        expect(encoded->contains(R"("latest_version": "0.4.2")"));
+        expect(encoded->contains(R"("update_available": true)"));
+    }};

@@ -263,6 +263,37 @@ export interface SetupProbe {
   ready: boolean;
 }
 
+export interface ComponentVersionInfo {
+  id: string;
+  label: string;
+  source: string;
+  installed: boolean;
+  current_version: string;
+  runtime_version: string;
+  plugin_version: string;
+  latest_version: string;
+  index_version: string;
+  update_available: boolean;
+  can_auto_update: boolean;
+  update_hint: string;
+  release_url: string;
+  error: string;
+}
+
+export interface VersionsSnapshot {
+  components: ComponentVersionInfo[];
+  checked_at_ms: number;
+}
+
+export interface VersionUpdateResult {
+  ok: boolean;
+  id: string;
+  before_version: string;
+  after_version: string;
+  output: string;
+  error: string;
+}
+
 export interface SetupApplyRequest {
   default_agent: string;
   miyu_mode: "host" | "subos";
@@ -504,6 +535,13 @@ export const noemaApi = {
     requestJson<SetupJobStatus>("/setup/apply", { method: "POST", body: JSON.stringify(payload) }),
   setupInstallMiyuIm: () =>
     requestJson<{ ok: boolean; plugin: string }>("/setup/miyu/install-im", { method: "POST", body: "{}" }),
+  versions: (refresh = false) =>
+    requestJson<VersionsSnapshot>(`/versions${refresh ? "?refresh=1" : ""}`),
+  updateVersion: (id: string, payload: { refresh_index?: boolean; upgrade_plugins?: boolean } = {}) =>
+    requestJson<VersionUpdateResult>(`/versions/${encodeURIComponent(id)}/update`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   subosList: () => requestJson<SubOsListResponse>("/subos"),
   subosPs: () => requestJson<SubOsSession[]>("/subos/ps"),
   subosLogs: (name: string, lines = 80) =>

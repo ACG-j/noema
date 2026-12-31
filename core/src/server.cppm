@@ -121,6 +121,7 @@ private:
         const HttpRequestData& request,
         const RouteMatch& match);
     HttpResponseData handle_setup(const HttpRequestData& request, const RouteMatch& match);
+    HttpResponseData handle_versions(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_subos(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_messages_dispatch(const HttpRequestData& request);
 

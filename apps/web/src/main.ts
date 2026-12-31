@@ -78,6 +78,22 @@ function startSetupPoll(): void {
   }, 1200);
 }
 
+function loadVersions(refresh = false): void {
+  if (state.versionsLoading) return;
+  state.versionsLoading = true;
+  render();
+  void noemaApi
+    .versions(refresh)
+    .then((snap) => {
+      state.versions = snap.components;
+    })
+    .catch((err) => setNotice("err", errorMessage(err)))
+    .finally(() => {
+      state.versionsLoading = false;
+      render();
+    });
+}
+
 function loadServiceBackend(force = false): void {
   const route = state.route;
   if (route.name !== "service") return;
@@ -336,7 +352,7 @@ function render(): void {
 
   if (state.route.name === "home") bindHomeView(host, state, () => render(), () => { state.showCreateModal = true; render(); });
   else if (state.route.name === "setup") bindSetupView(host, state, cb, startSetupPoll);
-  else if (state.route.name === "services") bindServicesView(host, state, cb);
+  else if (state.route.name === "services") bindServicesView(host, state, cb, loadVersions);
   else if (state.route.name === "service") bindServiceDetailView(host, state, state.route.id, cb, loadServiceBackend);
   else if (state.route.name === "sessions") bindSessionsView(host, cb);
   else if (state.route.name === "channel") bindChannelDetailView(host, state, state.route.id, cb);
@@ -354,6 +370,9 @@ window.addEventListener("hashchange", () => {
     state.backendForService = null;
     loadServiceBackend(true);
   }
+  if (state.route.name === "services" && state.versions.length === 0) {
+    loadVersions(false);
+  }
   maybeLoadPersona();
   render();
 });
@@ -363,5 +382,7 @@ window.setInterval(() => {
   if (canLiveRerender()) void refreshAll();
 }, 5000);
 
-void refreshAll();
+void refreshAll().then(() => {
+  if (state.route.name === "services") loadVersions(false);
+});
 connectEventsWs();
