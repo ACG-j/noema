@@ -13,6 +13,8 @@ import { bindAgentDetailView, renderAgentDetailView } from "./views/agent_detail
 import { bindLogsView, renderLogsView } from "./views/logs_view";
 import { bindSettingsView, renderSettingsView } from "./views/settings_view";
 
+declare const __APP_VERSION__: string;
+
 const root = document.querySelector<HTMLDivElement>("#app")!;
 const state: AppState = createInitialState();
 
@@ -76,6 +78,22 @@ function startSetupPoll(): void {
         if (setupPollTimer !== null) { window.clearInterval(setupPollTimer); setupPollTimer = null; }
       });
   }, 1200);
+}
+
+function loadVersions(refresh = false): void {
+  if (state.versionsLoading) return;
+  state.versionsLoading = true;
+  render();
+  void noemaApi
+    .versions(refresh)
+    .then((snap) => {
+      state.versions = snap.components;
+    })
+    .catch((err) => setNotice("err", errorMessage(err)))
+    .finally(() => {
+      state.versionsLoading = false;
+      render();
+    });
 }
 
 function loadServiceBackend(force = false): void {
@@ -280,7 +298,7 @@ function render(): void {
           <button type="button" class="nav-btn ${isActive("settings") ? "active" : ""}" data-nav="settings">${ICONS.settings}<span>设置</span></button>
         </nav>
         <div class="side-foot">
-          <span class="side-ver">v${escapeHtml(state.status?.version ?? "0.0.1-rc2")}</span>
+          <span class="side-ver">v${escapeHtml(state.status?.version ?? __APP_VERSION__)}</span>
           <button type="button" class="btn-link" id="global-refresh">${ICONS.refresh}<span>刷新</span></button>
         </div>
       </aside>
@@ -336,7 +354,7 @@ function render(): void {
 
   if (state.route.name === "home") bindHomeView(host, state, () => render(), () => { state.showCreateModal = true; render(); });
   else if (state.route.name === "setup") bindSetupView(host, state, cb, startSetupPoll);
-  else if (state.route.name === "services") bindServicesView(host, state, cb);
+  else if (state.route.name === "services") bindServicesView(host, state, cb, loadVersions);
   else if (state.route.name === "service") bindServiceDetailView(host, state, state.route.id, cb, loadServiceBackend);
   else if (state.route.name === "sessions") bindSessionsView(host, cb);
   else if (state.route.name === "channel") bindChannelDetailView(host, state, state.route.id, cb);
@@ -354,6 +372,9 @@ window.addEventListener("hashchange", () => {
     state.backendForService = null;
     loadServiceBackend(true);
   }
+  if (state.route.name === "services" && state.versions.length === 0) {
+    loadVersions(false);
+  }
   maybeLoadPersona();
   render();
 });
@@ -363,5 +384,7 @@ window.setInterval(() => {
   if (canLiveRerender()) void refreshAll();
 }, 5000);
 
-void refreshAll();
+void refreshAll().then(() => {
+  if (state.route.name === "services") loadVersions(false);
+});
 connectEventsWs();

@@ -49,17 +49,19 @@ std::string find_host_binary(std::string_view name) {
     if (auto found = noema::process::find_executable(name); found.has_value()) {
         return found->string();
     }
+    std::vector<std::filesystem::path> extras;
+    if (auto xh = noema::model::xlings_home_dir(); !xh.empty()) {
+        extras.push_back(xh / "subos" / "default" / "bin" / name);
+    }
     if (auto home = mcpplibs::os::dirs::home()) {
-        std::array<std::filesystem::path, 3> extras{
-            *home / ".local" / "bin" / name,
-            *home / ".npm-global" / "bin" / name,
-            std::filesystem::path{"/usr/bin"} / name,
-        };
-        for (const auto& p : extras) {
-            std::error_code ec;
-            if (std::filesystem::exists(p, ec)) {
-                return p.string();
-            }
+        extras.push_back(*home / ".local" / "bin" / name);
+        extras.push_back(*home / ".npm-global" / "bin" / name);
+    }
+    extras.push_back(std::filesystem::path{"/usr/bin"} / name);
+    for (const auto& p : extras) {
+        std::error_code ec;
+        if (std::filesystem::exists(p, ec)) {
+            return p.string();
         }
     }
     return {};
@@ -106,10 +108,27 @@ bool parse_miyu_ports(std::string_view json_text, std::vector<std::uint16_t>& ou
 }
 
 bool subos_exists(std::string_view name) {
-    auto home = mcpplibs::os::dirs::home();
-    if (!home) return false;
+    auto xh = noema::model::xlings_home_dir();
+    if (xh.empty()) return false;
     std::error_code ec;
-    return std::filesystem::is_directory(*home / ".xlings" / "subos" / name, ec);
+    return std::filesystem::is_directory(xh / "subos" / name, ec);
+}
+
+void probe_xlings_deepsuki(const std::string& xlings_path, noema::model::SetupXlingsProbe& out) {
+    auto info = noema::process::run_capture({.executable = xlings_path, .args = {"info", "xim:deepsuki-qqnt"}});
+    if (!info || info->exit_code != 0) return;
+    std::istringstream iss{info->stdout_text};
+    std::string line;
+    while (std::getline(iss, line)) {
+        auto t = trim_pv(line);
+        if (t.starts_with("available")) {
+            out.deepsuki_available = true;
+            auto sp = t.rfind(' ');
+            if (sp != std::string::npos) out.deepsuki_version = trim_pv(t.substr(sp + 1));
+        } else if (t.starts_with("selected installed") && t.find("yes") != std::string::npos) {
+            out.deepsuki_installed = true;
+        }
+    }
 }
 
 bool is_miyu_im_installed(const std::string& miyu_cmd, std::string_view subos_name = {}) {
@@ -147,21 +166,7 @@ noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config
         if (auto ver = noema::process::run_capture({.executable = xlings_path, .args = {"--version"}}); ver && ver->exit_code == 0) {
             probe.xlings.version = trim_pv(ver->stdout_text);
         }
-        if (auto info = noema::process::run_capture({.executable = xlings_path, .args = {"info", "xim:deepsuki-qqnt"}});
-            info && info->exit_code == 0) {
-            std::istringstream iss{info->stdout_text};
-            std::string line;
-            while (std::getline(iss, line)) {
-                auto t = trim_pv(line);
-                if (t.starts_with("available")) {
-                    probe.xlings.deepsuki_available = true;
-                    auto sp = t.rfind(' ');
-                    if (sp != std::string::npos) probe.xlings.deepsuki_version = trim_pv(t.substr(sp + 1));
-                } else if (t.starts_with("selected installed") && t.find("yes") != std::string::npos) {
-                    probe.xlings.deepsuki_installed = true;
-                }
-            }
-        }
+        probe_xlings_deepsuki(xlings_path, probe.xlings);
     }
 
     // 2. Miyu (host + subos)
@@ -209,6 +214,9 @@ noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config
         auto chk = noema::process::run_capture(
             noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(probe.miyu.subos_name, "sh", {"-c", "test -x \"$HOME/.local/bin/miyu\""})));
         probe.miyu.subos_installed = chk && chk->exit_code == 0;
+        if (probe.miyu.subos_installed && !probe.miyu.im_installed) {
+            probe.miyu.im_installed = is_miyu_im_installed("", probe.miyu.subos_name);
+        }
     }
 
     // 3. OneBot / DeepSuki backends (multi-instance aware)

@@ -94,7 +94,7 @@ private:
 
         res_.result(static_cast<http::status>(reply.status));
         res_.version(req_.version());
-        res_.set(http::field::server, "noema/0.0.1-rc2");
+        res_.set(http::field::server, "noema/" + std::string{noema::model::kVersion});
         if (!reply.body.empty()) {
             res_.set(http::field::content_type, reply.content_type);
         }
@@ -245,7 +245,7 @@ void ControlServer::set_runtime_hooks(RuntimeHooks hooks) {
 noema::model::StatusSnapshot ControlServer::snapshot_locked() const {
     noema::model::StatusSnapshot snap{
         .service = "noema",
-        .version = "0.0.1-rc2",
+        .version = std::string{noema::model::kVersion},
         .listen_host = config_.listen_host,
         .listen_port = config_.listen_port,
         .channel_count = config_.channels.size(),

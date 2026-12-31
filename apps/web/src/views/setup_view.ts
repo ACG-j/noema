@@ -13,16 +13,20 @@ export function renderSetupView(state: AppState): string {
   const dsReady = probe?.deepsuki.subos_exists ?? false;
   const dsXlings = probe?.xlings.deepsuki_installed ?? false;
 
+  const miyuInstalled = miyuHost || miyuSubos;
+  const miyuDetail = miyuHost
+    ? `${escapeHtml(probe?.miyu.version || "")}${probe?.miyu.im_installed ? " · im" : ""}`
+    : miyuSubos
+      ? `SubOS · ${escapeHtml(probe?.miyu.subos_name || "noema-miyu")}${probe?.miyu.im_installed ? " · im" : ""}`
+      : "官方脚本";
   const agentCards = [
     `
       <button type="button" class="opt ${chosen === "miyu" ? "selected" : ""}" data-setup-agent="miyu">
         <div class="opt-top">
           <strong>Miyu</strong>
-          <span class="muted">${miyuHost ? "已安装" : "未安装"}</span>
+          <span class="muted">${miyuInstalled ? "已安装" : "未安装"}</span>
         </div>
-        <div class="muted ellipsis">
-          ${miyuHost ? `${escapeHtml(probe?.miyu.version || "")}${probe?.miyu.im_installed ? " · im" : ""}` : "官方脚本"}
-        </div>
+        <div class="muted ellipsis">${miyuDetail}</div>
       </button>`,
     ...(probe?.cli_agents ?? []).map((a) => `
       <button type="button" class="opt ${chosen === a.id ? "selected" : ""}" data-setup-agent="${escapeHtml(a.id)}">

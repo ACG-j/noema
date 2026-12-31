@@ -6,6 +6,7 @@ import type {
   BackendStatus,
   CapabilitiesSnapshot,
   ChannelConfig,
+  ComponentVersionInfo,
   ChannelDriverInfo,
   ChannelRuntimeState,
   LogEntry,
@@ -53,6 +54,10 @@ export interface AppState {
   serviceLogTitle: string;
   serviceLogSource: string;
   serviceLogContent: string;
+  versions: ComponentVersionInfo[];
+  versionsLoading: boolean;
+  versionBusyId: string | null;
+  versionNotesOpenId: string | null;
   setupProbe: SetupProbe | null;
   setupJob: SetupJobStatus | null;
   setupAgentChoice: string;
@@ -108,6 +113,10 @@ export function createInitialState(): AppState {
     serviceLogTitle: "",
     serviceLogSource: "",
     serviceLogContent: "",
+    versions: [],
+    versionsLoading: false,
+    versionBusyId: null,
+    versionNotesOpenId: null,
     setupProbe: null,
     setupJob: null,
     setupAgentChoice: "miyu",

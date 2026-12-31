@@ -43,7 +43,7 @@ main = "apps/cli/main.cpp"
 mcpplibs.cmdline = { version = "0.8.0", features = ["agent-skills"] }
 mcpplibs.os = "0.4.27"
 "mcpplibs.mwrap" = { version = "2026.12.26.1", features = ["glaze"] }
-"mcpplibs.mwrap.boost" = { version = "1.92.0", default-features = false, features = ["asio", "beast", "process"] }
+"mcpplibs.mwrap.boost" = { version = "1.92.0", default-features = false, features = ["asio", "beast"] }
 "mcpplibs.mwrap.openssl" = "3.5.10"
 
 [dev-dependencies]

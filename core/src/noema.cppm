@@ -12,6 +12,6 @@ export import noema.server;
 export namespace noema {
 
 inline constexpr const char* kName = "noema";
-inline constexpr const char* kVersion = "0.0.1-rc2";
+inline constexpr const char* kVersion = noema::model::kVersion.data();
 
 }  // namespace noema

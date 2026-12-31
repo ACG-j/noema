@@ -1,13 +1,11 @@
 module noema.process;
 
 import std;
-import mcpplibs.mwrap.boost.asio;
-import mcpplibs.mwrap.boost.process;
+import mcpplibs.os.process;
 
 namespace noema::process {
 
-namespace net = boost::asio;
-namespace bp = boost::process::v2;
+namespace osp = mcpplibs::os::process;
 
 namespace {
 
@@ -23,119 +21,101 @@ struct ChildProcess::Impl {
     Impl(
         const std::filesystem::path& exe,
         const RunSpec& spec,
-        ChildOptions options)
+        ChildOptions options,
+        osp::process proc)
         : options_(std::move(options)),
-          io_(1),
-          out_r_(io_),
-          err_r_(io_),
-          in_w_(io_),
-          child_(spawn_child(exe, spec)) {
-        pid_ = static_cast<std::uint64_t>(child_.id());
-        start_stdout_read();
-        start_stderr_read();
-        io_thread_ = std::thread([this] { io_.run(); });
+          proc_(std::move(proc)) {
+        (void)exe;
+        (void)spec;
+        pid_ = proc_.id();
+        out_thread_ = std::thread([this] { read_stdout_loop(); });
+        err_thread_ = std::thread([this] { read_stderr_loop(); });
     }
 
     ~Impl() {
         (void)stop(std::chrono::milliseconds{500});
     }
 
-    bp::process spawn_child(const std::filesystem::path& exe, const RunSpec& spec) {
-        net::writable_pipe out_w{io_};
-        net::connect_pipe(out_r_, out_w);
-
-        net::writable_pipe err_w{io_};
-        net::connect_pipe(err_r_, err_w);
-
-        net::readable_pipe in_r{io_};
-        net::connect_pipe(in_r, in_w_);
-
-        bp::process_stdio stdio_init{in_r, out_w, err_w};
-        auto start_dir = spec.working_dir.has_value()
-                             ? bp::process_start_dir{spec.working_dir->string()}
-                             : bp::process_start_dir{std::filesystem::current_path().string()};
-
-        bp::process proc{io_, exe.string(), spec.args, stdio_init, start_dir};
-        in_r.close();
-        out_w.close();
-        err_w.close();
-        return proc;
-    }
-
-    void start_stdout_read() {
-        net::async_read_until(
-            out_r_,
-            net::dynamic_buffer(out_buf_),
-            '\n',
-            [this](const boost::system::error_code& ec, std::size_t bytes) {
-                if (bytes > 0) {
-                    std::size_t line_len = bytes;
-                    if (line_len > 0 && out_buf_[line_len - 1] == '\n') {
-                        --line_len;
-                    }
-                    std::string line = out_buf_.substr(0, line_len);
-                    out_buf_.erase(0, bytes);
-                    strip_trailing_cr(line);
-                    {
-                        std::scoped_lock lock{read_mutex_};
-                        stdout_lines_.push_back(std::move(line));
-                    }
-                    read_cv_.notify_one();
+    void read_stdout_loop() {
+        std::string buf;
+        while (!stop_readers_.load(std::memory_order_relaxed)) {
+            auto chunk = proc_.read_output_for(std::chrono::milliseconds{50});
+            if (!chunk) {
+                std::scoped_lock lock{read_mutex_};
+                stdout_error_ = chunk.error().message();
+                break;
+            }
+            if (!chunk->has_value()) {
+                continue;
+            }
+            if ((*chunk)->empty()) {
+                break;
+            }
+            buf.append(**chunk);
+            std::size_t pos = 0;
+            while (true) {
+                auto nl = buf.find('\n', pos);
+                if (nl == std::string::npos) {
+                    break;
                 }
-
-                if (!ec) {
-                    start_stdout_read();
-                    return;
-                }
-
-                if (!out_buf_.empty()) {
-                    std::string rem = std::move(out_buf_);
-                    out_buf_.clear();
-                    strip_trailing_cr(rem);
-                    std::scoped_lock lock{read_mutex_};
-                    stdout_lines_.push_back(std::move(rem));
-                }
+                std::string line = buf.substr(pos, nl - pos);
+                strip_trailing_cr(line);
                 {
                     std::scoped_lock lock{read_mutex_};
-                    stdout_eof_ = true;
-                    if (ec != net::error::eof && ec != net::error::operation_aborted &&
-                        ec != net::error::broken_pipe) {
-                        stdout_error_ = ec.message();
-                    }
+                    stdout_lines_.push_back(std::move(line));
                 }
-                read_cv_.notify_all();
-            });
+                read_cv_.notify_one();
+                pos = nl + 1;
+            }
+            if (pos > 0) {
+                buf.erase(0, pos);
+            }
+        }
+        if (!buf.empty()) {
+            strip_trailing_cr(buf);
+            std::scoped_lock lock{read_mutex_};
+            stdout_lines_.push_back(std::move(buf));
+        }
+        {
+            std::scoped_lock lock{read_mutex_};
+            stdout_eof_ = true;
+        }
+        read_cv_.notify_all();
     }
 
-    void start_stderr_read() {
-        net::async_read_until(
-            err_r_,
-            net::dynamic_buffer(err_buf_),
-            '\n',
-            [this](const boost::system::error_code& ec, std::size_t bytes) {
-                if (bytes > 0) {
-                    std::size_t line_len = bytes;
-                    if (line_len > 0 && err_buf_[line_len - 1] == '\n') {
-                        --line_len;
-                    }
-                    std::string line = err_buf_.substr(0, line_len);
-                    err_buf_.erase(0, bytes);
-                    strip_trailing_cr(line);
-                    push_stderr_line(std::move(line));
+    void read_stderr_loop() {
+        std::string buf;
+        while (!stop_readers_.load(std::memory_order_relaxed)) {
+            auto chunk = proc_.read_error_for(std::chrono::milliseconds{50});
+            if (!chunk || !chunk->has_value()) {
+                if (!chunk) {
+                    break;
                 }
-
-                if (!ec) {
-                    start_stderr_read();
-                    return;
+                continue;
+            }
+            if ((*chunk)->empty()) {
+                break;
+            }
+            buf.append(**chunk);
+            std::size_t pos = 0;
+            while (true) {
+                auto nl = buf.find('\n', pos);
+                if (nl == std::string::npos) {
+                    break;
                 }
-
-                if (!err_buf_.empty()) {
-                    std::string rem = std::move(err_buf_);
-                    err_buf_.clear();
-                    strip_trailing_cr(rem);
-                    push_stderr_line(std::move(rem));
-                }
-            });
+                std::string line = buf.substr(pos, nl - pos);
+                strip_trailing_cr(line);
+                push_stderr_line(std::move(line));
+                pos = nl + 1;
+            }
+            if (pos > 0) {
+                buf.erase(0, pos);
+            }
+        }
+        if (!buf.empty()) {
+            strip_trailing_cr(buf);
+            push_stderr_line(std::move(buf));
+        }
     }
 
     void push_stderr_line(std::string line) {
@@ -155,33 +135,45 @@ struct ChildProcess::Impl {
         }
     }
 
+    bool poll_exited_locked() noexcept {
+        if (reaped_) {
+            return true;
+        }
+        auto st = proc_.try_wait();
+        if (!st) {
+            reaped_ = true;
+            return true;
+        }
+        if (st->has_value()) {
+            exit_code_ = (*st)->shell_code();
+            reaped_ = true;
+            return true;
+        }
+        return false;
+    }
+
     bool running() const noexcept {
         std::scoped_lock lock{proc_mutex_};
-        if (reaped_) {
-            return false;
-        }
-        boost::system::error_code ec;
-        return child_.running(ec) && !ec;
+        return !const_cast<Impl*>(this)->poll_exited_locked();
     }
 
     std::expected<void, std::string> write_stdin(std::string_view data) {
         std::scoped_lock lock{write_mutex_};
-        if (!in_w_.is_open()) {
+        if (stdin_closed_) {
             return std::unexpected("child stdin is closed");
         }
-        boost::system::error_code ec;
-        net::write(in_w_, net::buffer(data.data(), data.size()), ec);
-        if (ec) {
-            return std::unexpected("child stdin write failed: " + ec.message());
+        auto res = proc_.write(data);
+        if (!res) {
+            return std::unexpected("child stdin write failed: " + res.error().message());
         }
         return {};
     }
 
     void close_stdin() noexcept {
         std::scoped_lock lock{write_mutex_};
-        if (in_w_.is_open()) {
-            boost::system::error_code ec;
-            in_w_.close(ec);
+        if (!stdin_closed_) {
+            stdin_closed_ = true;
+            proc_.close_input();
         }
     }
 
@@ -222,11 +214,7 @@ struct ChildProcess::Impl {
             while (true) {
                 {
                     std::scoped_lock lock{proc_mutex_};
-                    if (reaped_) {
-                        return true;
-                    }
-                    boost::system::error_code ec;
-                    if (!child_.running(ec) || ec) {
+                    if (poll_exited_locked()) {
                         return true;
                     }
                 }
@@ -241,15 +229,13 @@ struct ChildProcess::Impl {
             {
                 std::scoped_lock lock{proc_mutex_};
                 if (!reaped_) {
-                    boost::system::error_code ec;
-                    child_.request_exit(ec);
+                    proc_.terminate();
                 }
             }
             if (!wait_until_exited(std::chrono::milliseconds{300})) {
                 std::scoped_lock lock{proc_mutex_};
                 if (!reaped_) {
-                    boost::system::error_code ec;
-                    child_.terminate(ec);
+                    proc_.kill();
                 }
             }
         }
@@ -258,45 +244,38 @@ struct ChildProcess::Impl {
         {
             std::scoped_lock lock{proc_mutex_};
             if (!reaped_) {
-                boost::system::error_code ec;
-                code = child_.wait(ec);
-                exit_code_ = code;
+                auto st = proc_.wait();
+                exit_code_ = st ? st->shell_code() : -1;
                 reaped_ = true;
-            } else {
-                code = exit_code_;
             }
+            code = exit_code_;
         }
 
-        net::post(io_, [this] {
-            boost::system::error_code ec;
-            if (out_r_.is_open()) out_r_.cancel(ec);
-            if (err_r_.is_open()) err_r_.cancel(ec);
-        });
-
-        if (io_thread_.joinable()) {
-            io_thread_.join();
+        {
+            std::unique_lock lock{read_mutex_};
+            read_cv_.wait_for(lock, std::chrono::milliseconds{100}, [this] { return stdout_eof_; });
         }
-
-        boost::system::error_code ec;
-        if (out_r_.is_open()) out_r_.close(ec);
-        if (err_r_.is_open()) err_r_.close(ec);
+        stop_readers_.store(true, std::memory_order_relaxed);
+        if (out_thread_.joinable()) {
+            out_thread_.join();
+        }
+        if (err_thread_.joinable()) {
+            err_thread_.join();
+        }
         return code;
     }
 
     ChildOptions options_;
-    net::io_context io_;
-    net::readable_pipe out_r_;
-    net::readable_pipe err_r_;
-    net::writable_pipe in_w_;
     mutable std::mutex proc_mutex_{};
-    mutable bp::process child_;
+    mutable osp::process proc_;
     std::uint64_t pid_{0};
     bool reaped_{false};
     int exit_code_{-1};
 
-    std::string out_buf_{};
-    std::string err_buf_{};
     std::mutex write_mutex_{};
+    bool stdin_closed_{false};
+
+    std::atomic<bool> stop_readers_{false};
     std::mutex read_mutex_{};
     std::condition_variable read_cv_{};
     std::deque<std::string> stdout_lines_{};
@@ -306,7 +285,8 @@ struct ChildProcess::Impl {
     mutable std::mutex stderr_mutex_{};
     std::deque<std::string> stderr_lines_{};
 
-    std::thread io_thread_{};
+    std::thread out_thread_{};
+    std::thread err_thread_{};
 };
 
 ChildProcess::ChildProcess(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -321,12 +301,21 @@ std::expected<std::unique_ptr<ChildProcess>, std::string> ChildProcess::spawn(
     if (!exe) {
         return std::unexpected(exe.error());
     }
-    try {
-        auto impl = std::make_unique<Impl>(*exe, spec, std::move(options));
-        return std::unique_ptr<ChildProcess>(new ChildProcess(std::move(impl)));
-    } catch (const std::exception& ex) {
-        return std::unexpected(std::string{"failed to spawn child process: "} + ex.what());
+    osp::spawn_options opts{
+        .program = *exe,
+        .args = spec.args,
+        .cwd = spec.working_dir.has_value() ? *spec.working_dir : std::filesystem::path{},
+        .in = osp::stdio::pipe,
+        .out = osp::stdio::pipe,
+        .err = osp::stdio::pipe,
+        .own_unit = true,
+    };
+    auto spawned = osp::process::spawn(opts);
+    if (!spawned) {
+        return std::unexpected("failed to spawn child process: " + spawned.error().message());
     }
+    auto impl = std::make_unique<Impl>(*exe, spec, std::move(options), std::move(*spawned));
+    return std::unique_ptr<ChildProcess>(new ChildProcess(std::move(impl)));
 }
 
 std::uint64_t ChildProcess::pid() const noexcept {

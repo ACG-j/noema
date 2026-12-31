@@ -236,6 +236,18 @@ std::expected<std::string, std::string> to_json(const SetupJobStatus& status) {
     return encode_pretty(status);
 }
 
+std::expected<std::string, std::string> to_json(const VersionsSnapshot& snapshot) {
+    return encode_pretty(snapshot);
+}
+
+std::expected<VersionUpdateRequest, std::string> parse_version_update_json(std::string_view json_text) {
+    return decode_json<VersionUpdateRequest>(json_text);
+}
+
+std::expected<std::string, std::string> to_json(const VersionUpdateResult& result) {
+    return encode_pretty(result);
+}
+
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot) {
     return encode_pretty(snapshot);
 }

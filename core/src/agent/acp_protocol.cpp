@@ -1,6 +1,7 @@
 module noema.agent;
 
 import std;
+import noema.model;
 import mcpplibs.mwrap.glaze;
 
 namespace noema::agent::detail {
@@ -26,7 +27,7 @@ struct DecodedRpcLine {
 
 struct ClientInfo {
     std::string name{"noema"};
-    std::string version{"0.0.1-rc2"};
+    std::string version{std::string{noema::model::kVersion}};
 };
 
 struct InitializeParams {
