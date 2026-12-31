@@ -36,7 +36,7 @@ public:
     void start(http::request<http::string_body> upgrade_req) {
         ws_.set_option(websocket::stream_base::timeout::suggested(beast::role_type::server));
         ws_.set_option(websocket::stream_base::decorator([](websocket::response_type& res) {
-            res.set(http::field::server, "noema/0.0.1-rc1");
+            res.set(http::field::server, "noema/0.0.1-rc2");
         }));
         ws_.text(true);
         upgrade_req_ = std::move(upgrade_req);

@@ -1,0 +1,282 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (defaults to ref name)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tag and repo checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Verify tag matches package versions
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          tag="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            echo "::error::Release tag '$tag' must match vX.Y.Z[-prerelease]"
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          python3 - "$version" <<'PY'
+          import json, sys, tomllib
+          expected = sys.argv[1]
+          with open("mcpp.toml", "rb") as f:
+              mcpp_ver = tomllib.load(f)["package"]["version"]
+          with open("apps/web/package.json", "r", encoding="utf-8") as f:
+              web_ver = json.load(f)["version"]
+          if mcpp_ver != expected:
+              sys.exit(f"mcpp.toml version '{mcpp_ver}' != tag version '{expected}'")
+          if web_ver != expected:
+              sys.exit(f"apps/web/package.json version '{web_ver}' != tag version '{expected}'")
+          PY
+          prerelease="false"
+          if [[ "$version" == *-* ]]; then
+            prerelease="true"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+      - name: Validate example config JSON
+        run: python3 -m json.tool config/noema.example.json > /dev/null
+
+      - name: Enforce 600-line file limit
+        run: |
+          failed=0
+          while IFS= read -r -d '' file; do
+            lines=$(wc -l < "$file")
+            if [ "$lines" -gt 600 ]; then
+              echo "::error file=$file::File has $lines lines (hard limit is 600)"
+              failed=1
+            fi
+          done < <(git ls-files -z -- '*.cppm' '*.cpp' '*.ts' '*.css')
+          exit "$failed"
+
+  web:
+    name: Build Web console
+    needs: [verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check and build
+        run: pnpm build
+
+      - name: Upload Web dist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: apps/web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  core:
+    name: Core build & tests (Linux x86_64)
+    needs: [verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - uses: mcpp-community/setup-mcpp@v1
+        with:
+          mirror: GLOBAL
+          cache: true
+
+      - name: Build core and CLI
+        run: mcpp build
+
+      - name: Run unit and integration tests
+        run: mcpp test
+
+  openkal:
+    name: Pack dual-arch OpenKAL .okb
+    needs: [verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Resolve xlings and mcpp versions
+        id: versions
+        shell: bash
+        run: |
+          latest_tag() {
+            git ls-remote --tags --refs "https://github.com/$1" \
+              | sed -n 's#.*refs/tags/v\([0-9][0-9.]*\)$#\1#p' \
+              | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1
+          }
+          xlings="$(latest_tag openxlings/xlings)"
+          mcpp="$(latest_tag mcpp-community/mcpp)"
+          test -n "$xlings" && test -n "$mcpp"
+          echo "xlings=$xlings" >> "$GITHUB_OUTPUT"
+          echo "mcpp=$mcpp" >> "$GITHUB_OUTPUT"
+
+      - name: Cache mcpp and xlings (OpenKAL)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.xlings
+            ~/.mcpp
+          key: setup-mcpp-openkal-${{ runner.os }}-${{ runner.arch }}-xl${{ steps.versions.outputs.xlings }}-${{ steps.versions.outputs.mcpp }}-${{ hashFiles('mcpp.lock') }}
+          restore-keys: |
+            setup-mcpp-openkal-${{ runner.os }}-${{ runner.arch }}-xl${{ steps.versions.outputs.xlings }}-${{ steps.versions.outputs.mcpp }}-
+            setup-mcpp-openkal-${{ runner.os }}-${{ runner.arch }}-
+            setup-mcpp-${{ runner.os }}-${{ runner.arch }}-
+
+      - uses: mcpp-community/setup-mcpp@v1
+        with:
+          mirror: GLOBAL
+          xlings-version: ${{ steps.versions.outputs.xlings }}
+          cache: false
+
+      - name: Pack x86_64 + aarch64 OpenKAL bundle
+        run: mcpp pack noema --target x86_64-openkal --target aarch64-openkal --pkg-format okb
+
+      - name: Verify and smoke-test packed .okb
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          okb="target/dist/noema-${VERSION}.okb"
+          test -f "$okb"
+          okld_bin="$(command -v okld || find "$HOME/.mcpp/build-cache/v1/tool/mcpplibs" -path "*/bin/okld" -type f -executable 2>/dev/null | sort -V | tail -n 1)"
+          okrun_bin="$(command -v okrun || find "$HOME/.mcpp/build-cache/v1/tool/mcpplibs" -path "*/bin/okrun" -type f -executable 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$okld_bin" ]; then
+            echo "::error::okld not found to verify $okb"
+            exit 1
+          fi
+          if [ -z "$okrun_bin" ]; then
+            echo "::error::okrun not found to smoke-test $okb"
+            exit 1
+          fi
+          "$okld_bin" bundle check "$okb"
+          out="$("$okrun_bin" "$okb" version)"
+          echo "$out"
+          [[ "$out" == *"$VERSION"* ]]
+          "$okrun_bin" "$okb" status -c config/noema.example.json | python3 -m json.tool > /dev/null
+
+      - name: Upload OpenKAL bundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: openkal-okb
+          path: target/dist/noema-${{ needs.verify.outputs.version }}.okb
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publish GitHub Release
+    needs: [verify, web, core, openkal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Download Web dist artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: stage/noema-openkal/web/dist
+
+      - name: Download OpenKAL bundle artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: openkal-okb
+          path: stage/noema-openkal/openkal
+
+      - name: Assemble release assets and checksums
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          mkdir -p stage/noema-openkal/config dist
+          cp LICENSE stage/noema-openkal/LICENSE
+          cp config/noema.example.json stage/noema-openkal/config/noema.example.json
+          tar -C stage -czf dist/noema-openkal.tar.gz noema-openkal
+          cp "stage/noema-openkal/openkal/noema-${VERSION}.okb" "dist/noema-${VERSION}.okb"
+          (cd dist && sha256sum noema-openkal.tar.gz "noema-${VERSION}.okb" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          label="release"
+          extra=()
+          if [ "$PRERELEASE" = "true" ]; then
+            label="pre-release"
+            extra+=(--prerelease)
+          fi
+          cat > release-notes.md <<EOF
+          Noema ${VERSION} ${label} (dual-arch OpenKAL .okb bundle: x86_64 + aarch64, plus prebuilt Web UI).
+
+          Assets:
+          - \`noema-openkal.tar.gz\`: contains \`openkal/noema-${VERSION}.okb\`, \`web/dist/\`, \`config/noema.example.json\`, \`LICENSE\`
+          - \`noema-${VERSION}.okb\`: raw dual-arch OpenKAL bundle (runs on Linux, macOS, Windows via \`okrun\` / embedded \`libokrun\`)
+          - \`SHA256SUMS.txt\`: SHA-256 checksums
+          EOF
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/noema-openkal.tar.gz "dist/noema-${VERSION}.okb" dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --prerelease="$PRERELEASE"
+          else
+            gh release create "$TAG" dist/noema-openkal.tar.gz "dist/noema-${VERSION}.okb" dist/SHA256SUMS.txt \
+              --title "$TAG" \
+              --notes "$(cat release-notes.md)" \
+              --generate-notes \
+              "${extra[@]}"
+          fi

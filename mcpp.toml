@@ -1,6 +1,6 @@
 [package]
 name = "noema"
-version = "0.0.1-rc1"
+version = "0.0.1-rc2"
 description = "Noema: lightweight multi-Agent <-> multi-IM channel bridge managed with xlings subos"
 standard = "c++26"
 license = "MIT"

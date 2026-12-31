@@ -342,7 +342,7 @@ struct SettingsSnapshot {
 
 struct StatusSnapshot {
     std::string service{"noema"};
-    std::string version{"0.0.1-rc1"};
+    std::string version{"0.0.1-rc2"};
     std::string listen_host{};
     std::uint16_t listen_port{0};
     std::size_t channel_count{0};
