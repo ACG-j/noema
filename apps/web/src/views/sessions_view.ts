@@ -1,5 +1,5 @@
 import { noemaApi } from "../api";
-import { navigate, type AppState } from "../store";
+import { navigate, resolveSessionLabel, type AppState } from "../store";
 import { errorMessage, escapeHtml, GEAR_SVG } from "../ui";
 
 export interface ViewCb {
@@ -34,16 +34,17 @@ export function renderSessionsView(state: AppState): string {
     .join("");
 
   const sessRows = state.sessions
-    .map(
-      (s) => `
+    .map((s) => {
+      const friendly = resolveSessionLabel(state, s.key);
+      return `
       <div class="flat-row">
-        <div class="row-text">
-          <div class="row-title mono">${escapeHtml(s.key)}</div>
-          <div class="row-sub mono">${escapeHtml(s.session_id)}</div>
+        <div class="row-text col">
+          <div class="row-title ${friendly ? "" : "mono"}">${escapeHtml(friendly || s.key)}</div>
+          <div class="row-sub mono">${escapeHtml(friendly ? `${s.key} · ${s.session_id}` : s.session_id)}</div>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-reset-sess="${escapeHtml(s.key)}">重置</button>
-      </div>`
-    )
+      </div>`;
+    })
     .join("");
 
   return `

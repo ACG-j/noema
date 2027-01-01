@@ -179,6 +179,7 @@ export interface ManagedServiceState {
   bound_target: string;
   bound_channel_id: string;
   has_config_file: boolean;
+  reverse_ws_port?: number;
   note: string;
   running: boolean;
   can_start: boolean;

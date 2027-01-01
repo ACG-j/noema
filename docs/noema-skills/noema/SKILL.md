@@ -12,7 +12,9 @@ Bridge between multi-IM channels (starting with OneBot v11 / QQ) and multi-AI ag
 1. Check host prerequisites: `noema doctor`
 2. Create user config if missing: `noema init`
 3. Start the web console and runtime: `noema serve`
-4. Inspect or restart managed backends: `noema service list`
+4. Open the console in your browser: `noema open`
+5. Inspect or restart managed backends: `noema service list`
+6. Check or update components: `noema update --check`
 
 ## Global Options
 

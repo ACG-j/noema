@@ -205,8 +205,8 @@ std::expected<noema::model::ManagedServiceConfig, std::string> provision_deepsuk
         "DEEPSUKI_QQNT_MANAGEMENT_TOKEN=" + random_hex(16) + "\n"
         "DEEPSUKI_WEBUI_PASSWORD=" + random_hex(16) + "\n"
         "DEEPSUKI_ONEBOT_TOKEN=" + ob_token + "\n"
-        "QQNT_BIND=127.0.0.1\n"
-        "WEBUI_BIND=127.0.0.1\n";
+        "QQNT_BIND=0.0.0.0\n"
+        "WEBUI_BIND=0.0.0.0\n";
     auto env_path = inst_dir / "env";
     if (auto res = noema::model::write_file_atomic(env_path, env_content); !res) return std::unexpected(res.error());
     std::filesystem::permissions(

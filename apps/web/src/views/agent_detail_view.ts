@@ -67,12 +67,12 @@ function renderChatTab(state: AppState, ag: AgentConfig): string {
           <button type="button" class="btn btn-ghost btn-sm" id="chat-clear-btn">清空</button>
         </div>
       </div>
-      <div class="chat-box">
+      <div class="chat-box" id="ag-chat-box">
         ${bubbles.map((b) => `<div class="bubble ${b.role}"><pre class="bubble-text">${escapeHtml(b.text)}</pre></div>`).join("") || `<div class="empty">发一句话，直接测这个助手是否正常工作。</div>`}
       </div>
       <form id="ag-chat-form" class="chat-bar">
-        <input id="ag-chat-input" name="text" value="${escapeHtml(draft)}" placeholder="输入消息..." ${state.chatBusy ? "disabled" : ""} />
-        <button type="submit" class="btn btn-sm" ${state.chatBusy ? "disabled" : ""}>${state.chatBusy ? "回复中..." : "发送"}</button>
+        <input id="ag-chat-input" name="text" value="${escapeHtml(draft)}" placeholder="输入消息…（Enter 发送）" ${state.chatBusy ? "disabled" : ""} />
+        <button type="submit" class="btn btn-sm" ${state.chatBusy ? "disabled" : ""}>${state.chatBusy ? `<span class="spin"></span><span>回复中…</span>` : "发送"}</button>
       </form>
     </section>`;
 }
@@ -175,6 +175,13 @@ export function bindAgentDetailView(root: HTMLElement, state: AppState, agentId:
   root.querySelector<HTMLButtonElement>("#persona-save-btn")?.addEventListener("click", () => {
     void noemaApi.putPersona(agentId, state.personaContent).then((doc) => { state.personaPath = doc.path; return cb.onMutated("人设已保存"); }).catch((err) => cb.onError(errorMessage(err)));
   });
+  const scrollChatBottom = () => {
+    window.requestAnimationFrame(() => {
+      const box = root.querySelector<HTMLElement>("#ag-chat-box");
+      if (box) box.scrollTop = box.scrollHeight;
+    });
+  };
+  scrollChatBottom();
   const sendDirect = (text: string) => {
     if (!text) return;
     state.chatDraftByAgent[agentId] = "";
@@ -195,6 +202,11 @@ export function bindAgentDetailView(root: HTMLElement, state: AppState, agentId:
     }).finally(() => {
       state.chatBusy = false;
       cb.onRerender();
+      window.requestAnimationFrame(() => {
+        const input = root.querySelector<HTMLInputElement>("#ag-chat-input");
+        input?.focus();
+        scrollChatBottom();
+      });
     });
   };
   root.querySelector<HTMLInputElement>("#ag-chat-input")?.addEventListener("input", (ev) => {

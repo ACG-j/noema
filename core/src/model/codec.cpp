@@ -240,12 +240,24 @@ std::expected<std::string, std::string> to_json(const VersionsSnapshot& snapshot
     return encode_pretty(snapshot);
 }
 
+std::expected<VersionsSnapshot, std::string> parse_versions_snapshot_json(std::string_view json_text) {
+    return decode_json<VersionsSnapshot>(json_text);
+}
+
+std::expected<std::string, std::string> to_json(const VersionUpdateRequest& req) {
+    return encode_pretty(req);
+}
+
 std::expected<VersionUpdateRequest, std::string> parse_version_update_json(std::string_view json_text) {
     return decode_json<VersionUpdateRequest>(json_text);
 }
 
 std::expected<std::string, std::string> to_json(const VersionUpdateResult& result) {
     return encode_pretty(result);
+}
+
+std::expected<VersionUpdateResult, std::string> parse_version_update_result_json(std::string_view json_text) {
+    return decode_json<VersionUpdateResult>(json_text);
 }
 
 std::expected<RuntimeUpgradeRequest, std::string> parse_runtime_upgrade_json(std::string_view json_text) {

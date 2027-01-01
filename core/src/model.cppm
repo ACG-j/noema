@@ -80,6 +80,7 @@ struct ManagedServiceState {
     std::string bound_target{};
     std::string bound_channel_id{};
     bool has_config_file{false};
+    std::uint16_t reverse_ws_port{0};
     std::string note{};
     bool running{false};
     bool can_start{false};
@@ -481,8 +482,11 @@ std::expected<SetupProbe, std::string> parse_setup_probe_json(std::string_view j
 std::expected<SetupApplyRequest, std::string> parse_setup_apply_json(std::string_view json_text);
 std::expected<std::string, std::string> to_json(const SetupJobStatus& status);
 std::expected<std::string, std::string> to_json(const VersionsSnapshot& snapshot);
+std::expected<VersionsSnapshot, std::string> parse_versions_snapshot_json(std::string_view json_text);
+std::expected<std::string, std::string> to_json(const VersionUpdateRequest& req);
 std::expected<VersionUpdateRequest, std::string> parse_version_update_json(std::string_view json_text);
 std::expected<std::string, std::string> to_json(const VersionUpdateResult& result);
+std::expected<VersionUpdateResult, std::string> parse_version_update_result_json(std::string_view json_text);
 std::expected<std::string, std::string> to_json(const CapabilitiesSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const SettingsSnapshot& snapshot);
 std::expected<std::string, std::string> to_json(const StatusSnapshot& snapshot);

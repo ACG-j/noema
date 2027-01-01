@@ -40,6 +40,13 @@ UTest mcpplibs_cmdline_layered{"mcpplibs.cmdline layered CLI separates common, m
     expect(fatal(svc_ls.has_value()));
     expect(eq(svc_ls->subcommand_name(), std::string_view{"service"}));
 
+    auto svc_follow = app.parse_silent(Argv{"noema", "service", "logs", "qq_deepsuki", "-f", "-n", "40"});
+    expect(fatal(svc_follow.has_value()));
+    auto open_cmd = app.parse_silent(Argv{"noema", "open", "--print-only"});
+    expect(fatal(open_cmd.has_value()));
+    auto upd_cmd = app.parse_silent(Argv{"noema", "update", "--check"});
+    expect(fatal(upd_cmd.has_value()));
+
     auto status_text = app.parse_silent(Argv{"noema", "status", "--format", "text"});
     expect(fatal(status_text.has_value()));
     auto bad_fmt = app.parse_silent(Argv{"noema", "status", "--format", "xml"});

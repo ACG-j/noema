@@ -13,8 +13,10 @@ using ActionFn = std::function<int(const mcpplibs::cmdline::ParsedArgs&)>;
 struct CliHandlers {
     ActionFn init{};
     ActionFn serve{};
+    ActionFn open{};
     ActionFn status{};
     ActionFn doctor{};
+    ActionFn update{};
     ActionFn version{};
     ActionFn service_list{};
     ActionFn service_start{};
@@ -38,7 +40,7 @@ inline std::vector<std::string> skill_topics() {
 }
 
 inline std::vector<std::string> root_skill_commands() {
-    return {"init", "serve", "status", "doctor", "service", "version", "config", "subos-check", "subos"};
+    return {"init", "serve", "open", "status", "doctor", "update", "service", "version", "config", "subos-check", "subos"};
 }
 
 inline void attach_action(mcpplibs::cmdline::App& cmd, const ActionFn& fn) {
@@ -80,9 +82,18 @@ inline void attach_action(mcpplibs::cmdline::App& cmd, const ActionFn& fn) {
                     .help("Dispatcher worker thread count"))
         .example("noema serve")
         .example("noema serve --port 8787")
-        .related({"init", "status", "service"});
+        .related({"init", "open", "status", "service"});
     attach_action(serve_cmd, handlers.serve);
     (void)app.subcommand(std::move(serve_cmd));
+
+    App open_cmd("open");
+    (void)open_cmd.group("Start").description("Open web console in default browser")
+        .option(Option("print-only").help("Print URL without launching browser"))
+        .example("noema open")
+        .example("noema open --print-only")
+        .related({"serve", "status"});
+    attach_action(open_cmd, handlers.open);
+    (void)app.subcommand(std::move(open_cmd));
 
     App status_cmd("status");
     (void)status_cmd.group("Manage").description("Show status JSON or text summary")
@@ -97,9 +108,22 @@ inline void attach_action(mcpplibs::cmdline::App& cmd, const ActionFn& fn) {
     (void)doctor_cmd.group("Manage").description("Check backends, xlings, and agents")
         .option(Option("json").help("Print raw probe JSON"))
         .example("noema doctor")
-        .related({"init", "service"});
+        .related({"init", "service", "update"});
     attach_action(doctor_cmd, handlers.doctor);
     (void)app.subcommand(std::move(doctor_cmd));
+
+    App update_cmd("update");
+    (void)update_cmd.group("Manage").description("Check or update noema, miyu, deepsuki")
+        .arg(Arg("id").help("Optional component id"))
+        .option(Option("check").help("Check versions without updating"))
+        .option(Option("plugins").help("Update Miyu plugins only"))
+        .option(Option("no-restart").help("Skip automatic service restart"))
+        .option(Option("json").help("Print raw JSON output"))
+        .example("noema update --check")
+        .example("noema update deepsuki")
+        .related({"version", "doctor", "service"});
+    attach_action(update_cmd, handlers.update);
+    (void)app.subcommand(std::move(update_cmd));
 
     App svc_list("list");
     (void)svc_list.alias("ls").description("List configured services");
@@ -119,7 +143,8 @@ inline void attach_action(mcpplibs::cmdline::App& cmd, const ActionFn& fn) {
 
     App svc_logs("logs");
     (void)svc_logs.description("Tail logs for a service").arg(Arg("id").required())
-        .option(Option("lines").short_name('n').value_type<std::size_t>().help("Number of lines"));
+        .option(Option("lines").short_name('n').value_type<std::size_t>().help("Number of lines"))
+        .option(Option("follow").short_name('f').help("Stream new log lines"));
     attach_action(svc_logs, handlers.service_logs);
 
     App svc_bind("bind");

@@ -100,7 +100,7 @@ export function renderSetupView(state: AppState): string {
           <strong>QQ · DeepSuki</strong>
           <span class="muted">${dsReady ? (probe?.deepsuki.running ? "运行中" : "已部署") : dsXlings ? "xlings 已装" : "待安装"}</span>
         </div>
-        <div class="muted">${dsReady ? escapeHtml(probe?.deepsuki.subos_name || "noema-qq-deepsuki") : xlingsOk ? `xim:deepsuki-qqnt ${escapeHtml(probe?.xlings.deepsuki_version || "")}` : "未检测到 xlings"}</div>
+        <div class="muted">${dsReady ? escapeHtml(probe?.deepsuki.subos_name || "noema-qq-deepsuki") : xlingsOk ? `xim:deepsuki-qqnt ${escapeHtml(probe?.xlings.deepsuki_version || "")}` : "未检测到 xlings"}${(probe?.backends?.length ?? 0) > 1 ? ` · 已有 ${probe!.backends.length} 个实例，此处仅管理默认组合` : ""}</div>
       </div>
       ${chosen !== "miyu" && !subosPrereqOk && probe?.subos_prereq?.missing_hint ? `<div class="notice-bar err" style="margin:10px 0 0">${escapeHtml(probe.subos_prereq.missing_hint)}</div>` : ""}
     </section>
@@ -121,7 +121,7 @@ export function renderSetupView(state: AppState): string {
       <section class="section">
         <div class="section-head">
           <h2>进度</h2>
-          <span class="muted">${job.running ? "执行中" : job.ok ? "已完成" : "失败"}</span>
+          <span class="muted" style="display:inline-flex;align-items:center;gap:6px">${job.running ? `<span class="spin"></span><span>执行中…</span>` : job.ok ? "已完成" : "失败"}</span>
         </div>
         <div class="flat-list">${jobSteps}</div>
         ${job.error ? `<div class="muted" style="color:var(--err);margin-top:8px">${escapeHtml(job.error)}</div>` : ""}
@@ -130,6 +130,13 @@ export function renderSetupView(state: AppState): string {
             <button type="button" class="btn btn-sm" id="setup-open-next">前往管理</button>
             <button type="button" class="btn btn-ghost btn-sm" id="setup-open-agents">查看助手</button>
           </div>` : ""}
+      </section>` : ""}
+    ${!job?.running && probe?.ready ? `
+      <section class="section">
+        <div class="notice-bar info" style="margin:0">
+          <span>默认环境已就绪，可以直接去扫码登录或查看服务状态</span>
+          <button type="button" class="btn btn-sm" id="setup-go-ready">前往服务与环境</button>
+        </div>
       </section>` : ""}
   `;
 }
@@ -184,4 +191,5 @@ export function bindSetupView(root: HTMLElement, state: AppState, cb: ViewCb, st
     else navigate({ name: "services" });
   });
   root.querySelector<HTMLButtonElement>("#setup-open-agents")?.addEventListener("click", () => navigate({ name: "agents" }));
+  root.querySelector<HTMLButtonElement>("#setup-go-ready")?.addEventListener("click", () => navigate({ name: "services" }));
 }

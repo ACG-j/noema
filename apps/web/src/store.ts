@@ -6,9 +6,9 @@ import type {
   BackendStatus,
   CapabilitiesSnapshot,
   ChannelConfig,
-  ComponentVersionInfo,
   ChannelDriverInfo,
   ChannelRuntimeState,
+  ComponentVersionInfo,
   LogEntry,
   ManagedServiceState,
   SessionView,
@@ -19,6 +19,35 @@ import type {
   SubOsEntry,
   SubOsSession,
 } from "./api";
+
+export type UiScale = "auto" | "compact" | "standard" | "large" | "xlarge";
+
+export const UI_SCALE_STORAGE_KEY = "noema.ui_scale";
+
+export function loadUiScale(): UiScale {
+  try {
+    const raw = window.localStorage.getItem(UI_SCALE_STORAGE_KEY);
+    if (raw === "compact" || raw === "standard" || raw === "large" || raw === "xlarge" || raw === "auto") {
+      return raw;
+    }
+  } catch {
+    // ignore storage restriction
+  }
+  return "auto";
+}
+
+export function applyUiScale(scale: UiScale): void {
+  if (scale === "auto") {
+    delete document.documentElement.dataset.uiScale;
+  } else {
+    document.documentElement.dataset.uiScale = scale;
+  }
+  try {
+    window.localStorage.setItem(UI_SCALE_STORAGE_KEY, scale);
+  } catch {
+    // ignore storage restriction
+  }
+}
 
 export type Route =
   | { name: "home" }
@@ -40,6 +69,7 @@ export interface ChatBubble {
 
 export interface AppState {
   route: Route;
+  uiScale: UiScale;
   capabilities: CapabilitiesSnapshot;
   settings: SettingsSnapshot;
   status: StatusSnapshot | null;
@@ -51,10 +81,12 @@ export interface AppState {
   subosEntries: SubOsEntry[];
   subosSessions: SubOsSession[];
   serviceBusyId: string | null;
+  runtimeUpgradeBusyId: string | null;
   serviceLogTitle: string;
   serviceLogSource: string;
   serviceLogContent: string;
   versions: ComponentVersionInfo[];
+  versionsLoaded: boolean;
   versionsLoading: boolean;
   versionBusyId: string | null;
   versionNotesOpenId: string | null;
@@ -71,6 +103,7 @@ export interface AppState {
   backendWarning: string;
   backendStatus: BackendStatus | null;
   backendContacts: BackendContacts | null;
+  contactsByService: Record<string, BackendContacts>;
   backendQsign: BackendQsignStatus | null;
   backendLogsText: string;
   backendQrUrl: string;
@@ -88,6 +121,9 @@ export interface AppState {
   showCreateModal: boolean;
   showCreateAgent: boolean;
   showCreateService: boolean;
+  showPalette: boolean;
+  paletteQuery: string;
+  paletteIndex: number;
   notice: { kind: "ok" | "err"; text: string } | null;
   logMode: "activity" | "raw";
   logLevel: string;
@@ -107,6 +143,7 @@ export interface AppState {
 export function createInitialState(): AppState {
   return {
     route: parseHash(window.location.hash),
+    uiScale: loadUiScale(),
     capabilities: { agent_kinds: [], channel_drivers: [] },
     settings: { default_agent_id: "", api_token_set: false, cors_origins: [] },
     status: null,
@@ -118,10 +155,12 @@ export function createInitialState(): AppState {
     subosEntries: [],
     subosSessions: [],
     serviceBusyId: null,
+    runtimeUpgradeBusyId: null,
     serviceLogTitle: "",
     serviceLogSource: "",
     serviceLogContent: "",
     versions: [],
+    versionsLoaded: false,
     versionsLoading: false,
     versionBusyId: null,
     versionNotesOpenId: null,
@@ -138,6 +177,7 @@ export function createInitialState(): AppState {
     backendWarning: "",
     backendStatus: null,
     backendContacts: null,
+    contactsByService: {},
     backendQsign: null,
     backendLogsText: "",
     backendQrUrl: "",
@@ -155,6 +195,9 @@ export function createInitialState(): AppState {
     showCreateModal: false,
     showCreateAgent: false,
     showCreateService: false,
+    showPalette: false,
+    paletteQuery: "",
+    paletteIndex: 0,
     notice: null,
     logMode: "activity",
     logLevel: "all",
@@ -239,4 +282,50 @@ export function bindingLabel(state: AppState, svc: ManagedServiceState): string 
     return native?.label ?? svc.bound_target;
   }
   return svc.bound_target;
+}
+
+export function sidebarStatus(state: AppState): { dot: string; text: string } {
+  if (state.connError) return { dot: "err", text: "未连接" };
+  const bridged = state.status?.connected_channels ?? 0;
+  const nativeOnline = state.services.filter((s) => s.role === "native_agent" && s.peer_connected);
+  const totalOnline = bridged + nativeOnline.length;
+  if (totalOnline > 0) {
+    if (bridged === 0 && nativeOnline.length === 1 && nativeOnline[0].peer_id) {
+      return { dot: "ok", text: `在线 · ${nativeOnline[0].peer_id}` };
+    }
+    return { dot: "ok", text: `在线 · ${totalOnline} 路接入` };
+  }
+  const hasErr = state.services.some((s) => Boolean(s.error));
+  if (hasErr) return { dot: "err", text: "服务异常" };
+  return state.wsConnected ? { dot: "ok", text: "已就绪" } : { dot: "warn", text: "连接中" };
+}
+
+export function serviceAlertBadge(state: AppState): { count: number; kind: "err" | "warn" | "accent" } | null {
+  const errCount = state.services.filter((s) => Boolean(s.error)).length;
+  if (errCount > 0) return { count: errCount, kind: "err" };
+  const updatable = state.versions.filter((v) => v.update_available).length;
+  if (updatable > 0) return { count: updatable, kind: "accent" };
+  return null;
+}
+
+export function resolveSessionLabel(state: AppState, key: string): string | null {
+  const parts = key.split(":");
+  if (parts.length < 2) return null;
+  const targetId = parts[parts.length - 1];
+  const kindHint = parts.length >= 3 ? parts[parts.length - 2] : "";
+  const pools: BackendContacts[] = Object.values(state.contactsByService);
+  if (state.backendContacts && !pools.includes(state.backendContacts)) {
+    pools.push(state.backendContacts);
+  }
+  for (const contacts of pools) {
+    if (kindHint === "group" || !kindHint) {
+      const grp = (contacts.groups ?? []).find((g) => String(g.group_id ?? "") === targetId);
+      if (grp?.group_name) return grp.group_name;
+    }
+    if (kindHint !== "group") {
+      const fr = (contacts.friends ?? []).find((f) => String(f.user_id ?? "") === targetId);
+      if (fr?.remark || fr?.nickname) return fr.remark || fr.nickname || null;
+    }
+  }
+  return null;
 }

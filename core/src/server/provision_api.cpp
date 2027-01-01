@@ -25,6 +25,34 @@ void probe_xlings_miyu(const std::string& xlings_path, noema::model::SetupXlings
 noema::model::SetupSubosPrereqProbe probe_subos_prereq();
 bool is_miyu_im_installed(const std::string& miyu_cmd, std::string_view subos_name = {});
 noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config);
+std::expected<std::string, std::string> ensure_miyu_qq_token(
+    const std::filesystem::path& miyu_home,
+    std::uint16_t port,
+    std::string_view preferred_token);
+std::filesystem::path miyu_home_for(std::string_view subos_name);
+std::expected<void, std::string> write_deepsuki_binding_config_impl(
+    const std::filesystem::path& config_path,
+    std::string_view mode,
+    std::uint16_t reverse_ws_port,
+    std::string_view native_token_fallback);
+struct StandaloneBootstrapResult {
+    bool ok{false};
+    bool unit_created{false};
+    bool used_subos{false};
+    bool systemd_available{false};
+    std::string config_path{};
+    std::string env_path{};
+    std::string detail{};
+};
+StandaloneBootstrapResult bootstrap_deepsuki_standalone(
+    const std::string& id,
+    const std::string& subos_name,
+    const std::string& unit_name,
+    const std::filesystem::path& inst_dir,
+    std::uint16_t onebot_port,
+    std::uint16_t reverse_ws_port,
+    std::string_view bind_mode,
+    std::string_view ob_token);
 
 }  // namespace noema::server::detail
 
@@ -234,31 +262,29 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
 
             // Step 1: DeepSuki backend
             std::string next_route = "#/services";
+            bool start_ds_later = false;
+            bool ds_unit_ok = false;
             if (apply_req.channel_platform == "qq" && apply_req.channel_backend == "deepsuki") {
                 bool subos_ok = detail::subos_exists("noema-qq-deepsuki");
                 noema::model::SetupXlingsProbe xlings_probe{};
-                if (has_xlings) {
-                    detail::probe_xlings_deepsuki(xlings, xlings_probe);
-                }
+                if (has_xlings) detail::probe_xlings_deepsuki(xlings, xlings_probe);
                 std::error_code ec;
-                bool unit_ok = std::filesystem::exists(detail::expand_home_pv("~/.config/systemd/user/noema-qq-deepsuki.service"), ec);
+                ds_unit_ok = std::filesystem::exists(detail::expand_home_pv("~/.config/systemd/user/noema-qq-deepsuki.service"), ec);
                 std::string env_path = "~/.local/state/noema/subos/qq-deepsuki/env";
                 bool has_env = std::filesystem::exists(detail::expand_home_pv(env_path), ec);
+                std::string cfg_path = "~/.local/state/noema/subos/qq-deepsuki/qqnt/data/config.json";
+                bool has_cfg = std::filesystem::exists(detail::expand_home_pv(cfg_path), ec);
 
                 if (subos_ok) {
                     state->push_step("deepsuki", "ok", "检测到已部署 noema-qq-deepsuki SubOS，直接纳管");
                 } else if (xlings_probe.deepsuki_installed) {
                     state->push_step("deepsuki", "ok", "检测到已通过 xlings 安装 deepsuki-qqnt " + xlings_probe.deepsuki_version);
                 } else if (apply_req.deploy_missing) {
-                    if (!has_xlings) {
-                        return fail("deepsuki", "未找到 xlings，无法自动安装 deepsuki-qqnt");
-                    }
+                    if (!has_xlings) return fail("deepsuki", "未找到 xlings，无法自动安装 deepsuki-qqnt");
                     state->push_step("deepsuki", "running", "正在通过 xlings 安装 deepsuki-qqnt...");
                     log("info", "setup", "running xlings install deepsuki-qqnt --yes");
                     auto inst = noema::process::run_capture(
-                        {.executable = xlings,
-                         .args = {"install", "-g", "xim:deepsuki-qqnt", "--yes"},
-                         .working_dir = detail::expand_home_pv("~")});
+                        {.executable = xlings, .args = {"install", "-g", "xim:deepsuki-qqnt", "--yes"}, .working_dir = detail::expand_home_pv("~")});
                     if (!inst || inst->exit_code != 0) {
                         std::string err = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
                         return fail("deepsuki", "xlings 安装 deepsuki-qqnt 失败: " + err);
@@ -268,53 +294,49 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     state->push_step("deepsuki", "warn", "未检测到 noema-qq-deepsuki，已登记服务项（待部署）");
                 }
 
-                std::string cfg_path = "~/.local/state/noema/subos/qq-deepsuki/qqnt/data/config.json";
-                bool has_cfg = std::filesystem::exists(detail::expand_home_pv(cfg_path), ec);
+                if (!subos_ok && !has_cfg && (xlings_probe.deepsuki_installed || apply_req.deploy_missing)) {
+                    auto boot = detail::bootstrap_deepsuki_standalone(
+                        "qq_deepsuki", "noema-qq-deepsuki", "noema-qq-deepsuki.service",
+                        detail::expand_home_pv("~/.local/state/noema/subos/qq-deepsuki"),
+                        5700, apply_req.deepsuki_port, apply_req.default_agent == "miyu" ? "native" : "channel", "");
+                    if (boot.ok) {
+                        has_env = true;
+                        has_cfg = true;
+                        ds_unit_ok = ds_unit_ok || boot.unit_created;
+                        state->push_step("deepsuki_bootstrap", "ok", boot.detail);
+                    } else {
+                        state->push_step("deepsuki_bootstrap", "warn", boot.detail);
+                    }
+                }
+
                 auto existing_it = std::ranges::find_if(cfg_copy.services, [](const auto& s) { return s.id == "qq_deepsuki"; });
                 if (existing_it == cfg_copy.services.end()) {
+                    bool has_webui = std::filesystem::exists(detail::expand_home_pv("~/.local/state/noema/subos/qq-deepsuki/webui/app/server.py"), ec);
                     upsert_service(cfg_copy, noema::model::ManagedServiceConfig{
-                        .id = "qq_deepsuki",
-                        .label = "DeepSuki QQ",
-                        .role = "channel",
-                        .kind = unit_ok ? "systemd_user" : "subos",
-                        .deploy_mode = "subos",
-                        .unit = unit_ok ? "noema-qq-deepsuki.service" : "",
-                        .subos_name = "noema-qq-deepsuki",
-                        .admin_url = "http://127.0.0.1:6099",
-                        .backend_kind = has_env ? "onebot_webui" : "",
-                        .backend_url = has_env ? "http://127.0.0.1:6099" : "",
+                        .id = "qq_deepsuki", .label = "DeepSuki QQ", .role = "channel",
+                        .kind = ds_unit_ok ? "systemd_user" : (subos_ok ? "subos" : "command"),
+                        .deploy_mode = subos_ok ? "subos" : "host",
+                        .unit = ds_unit_ok ? "noema-qq-deepsuki.service" : "",
+                        .subos_name = subos_ok ? "noema-qq-deepsuki" : "",
+                        .admin_url = has_webui ? "http://127.0.0.1:6099" : "",
+                        .backend_kind = (has_webui && has_env) ? "onebot_webui" : "",
+                        .backend_url = (has_webui && has_env) ? "http://127.0.0.1:6099" : "",
                         .backend_env_file = has_env ? env_path : "",
                         .backend_config_file = has_cfg ? cfg_path : "",
                         .bound_mode = apply_req.default_agent == "miyu" ? "native" : "channel",
                         .bound_target = apply_req.default_agent == "miyu" ? "miyu_im" : apply_req.default_agent,
-                        .note = "默认 QQ 协议端（SubOS 隔离）",
+                        .note = has_webui ? "默认 QQ 协议端（SubOS 隔离）" : "默认 QQ 协议端（standalone）",
                     });
                 } else {
-                    if (existing_it->backend_config_file.empty() && has_cfg) {
-                        existing_it->backend_config_file = cfg_path;
-                    }
+                    if (existing_it->backend_config_file.empty() && has_cfg) existing_it->backend_config_file = cfg_path;
+                    if (existing_it->kind != "systemd_user" && ds_unit_ok) { existing_it->kind = "systemd_user"; existing_it->unit = "noema-qq-deepsuki.service"; }
                     if (existing_it->bound_mode.empty()) {
                         existing_it->bound_mode = apply_req.default_agent == "miyu" ? "native" : "channel";
                         existing_it->bound_target = apply_req.default_agent == "miyu" ? "miyu_im" : apply_req.default_agent;
                     }
                 }
-                if (has_env) {
-                    next_route = "#/services/qq_deepsuki";
-                }
-
-                if (apply_req.start_services && unit_ok) {
-                    auto act = noema::process::run_capture({.executable = "systemctl", .args = {"--user", "is-active", "noema-qq-deepsuki.service"}});
-                    if (!act || act->exit_code != 0) {
-                        auto st = noema::process::run_capture({.executable = "systemctl", .args = {"--user", "start", "noema-qq-deepsuki.service"}});
-                        if (!st || st->exit_code != 0) {
-                            state->push_step("deepsuki_start", "warn", "启动 noema-qq-deepsuki.service 失败，可在服务页重试");
-                        } else {
-                            state->push_step("deepsuki_start", "ok", "已启动 noema-qq-deepsuki.service");
-                        }
-                    } else {
-                        state->push_step("deepsuki_start", "ok", "noema-qq-deepsuki.service 已在运行");
-                    }
-                }
+                if (has_env) next_route = "#/services/qq_deepsuki";
+                start_ds_later = apply_req.start_services && ds_unit_ok;
             }
 
             // Step 2: Primary agent (Miyu native or ACP/CLI)
@@ -436,21 +458,7 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         std::string port_json = "[" + std::to_string(apply_req.deepsuki_port) + "]";
                         (void)noema::process::run_capture({.executable = run_miyu, .args = {"config", "set", "im.qq.ports", port_json}});
                     }
-                    state->push_step("miyu_config", "ok", "已对齐 im.qq 监听配置（127.0.0.1:" + std::to_string(apply_req.deepsuki_port) + "），保留现有 token");
-
-                    if (apply_req.start_services) {
-                        auto st = noema::process::run_capture({.executable = run_miyu, .args = {"im", "status"}});
-                        if (!st || st->exit_code != 0) {
-                            auto sr = noema::process::run_capture({.executable = run_miyu, .args = {"im", "start"}});
-                            if (sr && sr->exit_code == 0) {
-                                state->push_step("miyu_start", "ok", "已启动 miyu-im");
-                            } else {
-                                state->push_step("miyu_start", "warn", "未能启动 miyu-im，可在服务页查看日志");
-                            }
-                        } else {
-                            state->push_step("miyu_start", "ok", "miyu-im 已在运行");
-                        }
-                    }
+                    state->push_step("miyu_config", "ok", "已对齐 im.qq 监听配置（127.0.0.1:" + std::to_string(apply_req.deepsuki_port) + "）");
                 } else {
                     if (!detail::is_miyu_im_installed("", subos_name)) {
                         state->push_step("miyu_im_pkg", "running", "正在 SubOS 内安装 im 插件...");
@@ -471,6 +479,35 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     state->push_step("miyu_config", "ok", "已在 SubOS 内配置 im.qq（127.0.0.1:" + std::to_string(apply_req.deepsuki_port) + "）");
                 }
 
+                auto mh = detail::miyu_home_for(subos_name);
+                if (auto aligned_tok = detail::ensure_miyu_qq_token(mh, apply_req.deepsuki_port, ""); aligned_tok) {
+                    if (apply_req.channel_platform == "qq" && apply_req.channel_backend == "deepsuki") {
+                        auto ds_cfg = detail::expand_home_pv("~/.local/state/noema/subos/qq-deepsuki/qqnt/data/config.json");
+                        std::error_code cfg_ec;
+                        if (std::filesystem::exists(ds_cfg, cfg_ec)) {
+                            if (auto wr = detail::write_deepsuki_binding_config_impl(ds_cfg, "native", apply_req.deepsuki_port, *aligned_tok); !wr) {
+                                state->push_step("miyu_token", "warn", "写入 DeepSuki reverse_ws 失败: " + wr.error());
+                            } else {
+                                state->push_step("miyu_token", "ok", "已对齐 Miyu 与 DeepSuki 的 reverse_ws 及 token");
+                            }
+                        }
+                    }
+                } else {
+                    state->push_step("miyu_token", "warn", "未能自动对齐 token: " + aligned_tok.error());
+                }
+
+                if (apply_req.start_services) {
+                    auto st = noema::process::run_capture(maybe_subos(subos_name, subos_name.empty() ? run_miyu : "sh",
+                        subos_name.empty() ? std::vector<std::string>{"im", "status"} : std::vector<std::string>{"-c", "\"$HOME/.local/bin/miyu\" im status"}));
+                    if (!st || st->exit_code != 0) {
+                        auto sr = noema::process::run_capture(maybe_subos(subos_name, subos_name.empty() ? run_miyu : "sh",
+                            subos_name.empty() ? std::vector<std::string>{"im", "start"} : std::vector<std::string>{"-c", "\"$HOME/.local/bin/miyu\" im start"}));
+                        state->push_step("miyu_start", (sr && sr->exit_code == 0) ? "ok" : "warn",
+                                         (sr && sr->exit_code == 0) ? "已启动 miyu-im" : "未能启动 miyu-im，可在服务页查看日志");
+                    } else {
+                        state->push_step("miyu_start", "ok", "miyu-im 已在运行");
+                    }
+                }
                 upsert_service(cfg_copy, noema::model::ManagedServiceConfig{
                     .id = "miyu_im",
                     .label = "Miyu IM",
@@ -484,8 +521,8 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                     .restart_args = {"im", "restart"},
                     .status_args = {"im", "status"},
                     .logs_args = {"im", "logs"},
-                    .status_file = subos_name.empty() ? "~/.miyu/var/lib/im/status.json" : "",
-                    .log_file = subos_name.empty() ? "~/.miyu/var/log/im/im.log" : "",
+                    .status_file = subos_name.empty() ? "~/.miyu/var/lib/im/status.json" : (mh / "var" / "lib" / "im" / "status.json").string(),
+                    .log_file = subos_name.empty() ? "~/.miyu/var/log/im/im.log" : (mh / "var" / "log" / "im" / "im.log").string(),
                     .admin_url = "http://127.0.0.1:8302",
                     .note = subos_name.empty() ? "本机原生多平台助手" : "SubOS 隔离原生多平台助手",
                 });
@@ -515,6 +552,18 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                 cfg_copy.default_agent_id = apply_req.default_agent;
                 state->push_step("agent", "ok", "已将默认助手切换为 " + apply_req.default_agent);
                 next_route = "#/agents";
+            }
+
+            // Step 3: Start DeepSuki after WS endpoints & tokens are aligned
+            if (start_ds_later) {
+                auto act = noema::process::run_capture({.executable = "systemctl", .args = {"--user", "is-active", "noema-qq-deepsuki.service"}});
+                if (!act || act->exit_code != 0) {
+                    auto st = noema::process::run_capture({.executable = "systemctl", .args = {"--user", "start", "noema-qq-deepsuki.service"}});
+                    state->push_step("deepsuki_start", (st && st->exit_code == 0) ? "ok" : "warn",
+                                     (st && st->exit_code == 0) ? "已启动 noema-qq-deepsuki.service" : "启动 noema-qq-deepsuki.service 失败，可在服务页重试");
+                } else {
+                    state->push_step("deepsuki_start", "ok", "noema-qq-deepsuki.service 已在运行");
+                }
             }
 
             // Persist config cleanly
