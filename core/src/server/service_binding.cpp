@@ -32,6 +32,18 @@ std::expected<noema::model::ManagedServiceConfig, std::string> provision_deepsuk
 std::expected<void, std::string> run_service_action_impl(
     const noema::model::ManagedServiceConfig& cfg,
     std::string_view action);
+std::string read_miyu_qq_token(const std::filesystem::path& miyu_home, std::uint16_t port);
+std::expected<std::string, std::string> ensure_miyu_qq_token(
+    const std::filesystem::path& miyu_home,
+    std::uint16_t port,
+    std::string_view preferred_token);
+std::filesystem::path miyu_home_for(std::string_view subos_name);
+
+std::expected<void, std::string> write_deepsuki_binding_config_impl(
+    const std::filesystem::path& config_path,
+    std::string_view mode,
+    std::uint16_t reverse_ws_port,
+    std::string_view native_token_fallback);
 
 }  // namespace noema::server::detail
 
@@ -75,6 +87,18 @@ std::expected<void, std::string> write_deepsuki_binding_config(
     std::string_view mode,
     std::uint16_t reverse_ws_port,
     std::string_view native_token_fallback) {
+    return detail::write_deepsuki_binding_config_impl(config_path, mode, reverse_ws_port, native_token_fallback);
+}
+
+}  // namespace
+
+namespace detail {
+
+std::expected<void, std::string> write_deepsuki_binding_config_impl(
+    const std::filesystem::path& config_path,
+    std::string_view mode,
+    std::uint16_t reverse_ws_port,
+    std::string_view native_token_fallback) {
     std::ifstream ifs(config_path, std::ios::binary);
     if (!ifs) return std::unexpected("failed to open backend_config_file: " + config_path.string());
     std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
@@ -98,6 +122,9 @@ std::expected<void, std::string> write_deepsuki_binding_config(
         if (mode == "native") {
             ep["enabled"] = true;
             ep["url"] = target_url;
+            if (!native_token_fallback.empty()) {
+                ep["access_token"] = std::string{native_token_fallback};
+            }
             found_rws = true;
         } else {
             ep["enabled"] = false;
@@ -118,6 +145,10 @@ std::expected<void, std::string> write_deepsuki_binding_config(
     out->push_back('\n');
     return noema::model::write_file_atomic(config_path, *out);
 }
+
+}  // namespace detail
+
+namespace {
 
 std::expected<void, std::string> align_miyu_im_port(
     const noema::model::ManagedServiceConfig& native_svc,
@@ -269,6 +300,12 @@ HttpResponseData ControlServer::handle_service_binding(const std::string& id, co
                 std::string token_fb;
                 if (!it->backend_env_file.empty()) {
                     token_fb = read_env_value(detail::expand_home_pv(it->backend_env_file), "DEEPSUKI_ONEBOT_TOKEN");
+                }
+                if (mode == "native" && native_svc_copy.id == "miyu_im") {
+                    auto miyu_home = detail::miyu_home_for(native_svc_copy.subos_name);
+                    if (auto tok = detail::ensure_miyu_qq_token(miyu_home, rws_port, token_fb); tok) {
+                        token_fb = *tok;
+                    }
                 }
                 if (auto upd = write_deepsuki_binding_config(cfg_p, mode, rws_port, token_fb); !upd) {
                     return sb_error(500, "backend_config_update_failed", upd.error());
