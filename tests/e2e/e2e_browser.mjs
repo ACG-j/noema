@@ -183,11 +183,26 @@ async function launchCdp(chromePath, userDataDir) {
     const text = await evalJs("document.body.innerText.slice(0, 600)");
     throw new Error(`timeout waiting for ${label}; body=${JSON.stringify(text)}`);
   };
-  const close = () => {
+  const close = async () => {
     try { ws.close(); } catch {}
-    proc.kill();
+    await killAndWait(proc);
   };
   return { send, on, evalJs, waitFor, close };
+}
+
+function killAndWait(proc, timeoutMs = 2000) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      try { proc.kill("SIGKILL"); } catch {}
+      resolve();
+    }, timeoutMs);
+    proc.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    try { proc.kill("SIGTERM"); } catch { clearTimeout(timer); resolve(); }
+  });
 }
 
 function assert(cond, msg) {
@@ -310,11 +325,13 @@ async function main() {
     assert(pageErrors.length === 0, `unexpected page errors: ${pageErrors.join("; ")}`);
     console.log("E2E Browser suite: ALL PASSED");
   } finally {
-    if (cdp) cdp.close();
-    if (s1) s1.proc.kill();
-    if (s2) s2.proc.kill();
+    if (cdp) await cdp.close();
+    await Promise.all([
+      killAndWait(s1?.proc),
+      killAndWait(s2?.proc),
+    ]);
     mock.server.close();
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
