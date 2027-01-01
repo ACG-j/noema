@@ -8,6 +8,12 @@ import mcpplibs.mwrap.glaze;
 
 namespace noema::server::detail {
 
+HttpResponseData make_json_response(unsigned int status, std::string body);
+HttpResponseData make_error_response(
+    unsigned int status,
+    std::string_view code,
+    std::string_view message = {},
+    std::string_view request_id = {});
 std::string trim_pv(std::string_view s);
 std::filesystem::path expand_home_pv(std::string_view raw);
 std::string find_host_binary(std::string_view name);
@@ -103,26 +109,12 @@ namespace noema::server {
 
 namespace {
 
-std::string json_escape_va(std::string_view text) {
-    std::string out;
-    out.reserve(text.size() + 8);
-    for (char c : text) {
-        if (c == '"') out.append("\\\"");
-        else if (c == '\\') out.append("\\\\");
-        else if (c == '\n') out.append("\\n");
-        else if (c == '\r') out.append("\\r");
-        else if (c == '\t') out.append("\\t");
-        else out.push_back(c);
-    }
-    return out;
-}
 HttpResponseData va_json(unsigned int status, std::string body) {
-    return {.status = status, .content_type = "application/json; charset=utf-8", .body = std::move(body)};
+    return detail::make_json_response(status, std::move(body));
 }
+
 HttpResponseData va_error(unsigned int status, std::string_view code, std::string_view message = {}) {
-    std::string body = R"({"error":")" + json_escape_va(code) + "\"";
-    if (!message.empty()) body += R"(,"message":")" + json_escape_va(message) + "\"";
-    return va_json(status, body + "}");
+    return detail::make_error_response(status, code, message);
 }
 
 std::string strip_leading_v(std::string_view raw) {

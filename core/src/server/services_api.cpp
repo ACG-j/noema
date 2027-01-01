@@ -8,6 +8,15 @@ import mcpplibs.mwrap.glaze;
 
 namespace noema::server::detail {
 
+std::string json_escape_safe(std::string_view raw);
+HttpResponseData make_json_response(unsigned int status, std::string body);
+HttpResponseData make_error_response(
+    unsigned int status,
+    std::string_view code,
+    std::string_view message = {},
+    std::string_view request_id = {});
+std::string tail_text_file(const std::filesystem::path& path, std::size_t max_lines);
+
 struct PeerStatusFile {
     std::optional<bool> connected{};
     std::optional<std::string> self_id{};
@@ -33,36 +42,15 @@ namespace noema::server {
 namespace {
 
 std::string json_escape_svc(std::string_view text) {
-    std::string out;
-    out.reserve(text.size() + 8);
-    for (char c : text) {
-        switch (c) {
-            case '"': out.append("\\\""); break;
-            case '\\': out.append("\\\\"); break;
-            case '\n': out.append("\\n"); break;
-            case '\r': out.append("\\r"); break;
-            case '\t': out.append("\\t"); break;
-            default: out.push_back(c); break;
-        }
-    }
-    return out;
+    return detail::json_escape_safe(text);
 }
 
 HttpResponseData svc_json(unsigned int status, std::string body) {
-    return HttpResponseData{
-        .status = status,
-        .content_type = "application/json; charset=utf-8",
-        .body = std::move(body),
-    };
+    return detail::make_json_response(status, std::move(body));
 }
 
 HttpResponseData svc_error(unsigned int status, std::string_view code, std::string_view message = {}) {
-    std::string body = R"({"error":")" + json_escape_svc(code) + "\"";
-    if (!message.empty()) {
-        body += R"(,"message":")" + json_escape_svc(message) + "\"";
-    }
-    body += "}";
-    return svc_json(status, std::move(body));
+    return detail::make_error_response(status, code, message);
 }
 
 std::string trim_copy(std::string_view s) {
@@ -99,22 +87,7 @@ std::size_t parse_lines_query(std::string_view query, std::size_t fallback = 80)
 }
 
 std::string tail_file_lines(const std::filesystem::path& path, std::size_t max_lines) {
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs) {
-        return {};
-    }
-    std::deque<std::string> ring;
-    std::string line;
-    while (std::getline(ifs, line)) {
-        if (ring.size() >= max_lines) ring.pop_front();
-        ring.push_back(std::move(line));
-    }
-    std::string out;
-    for (const auto& l : ring) {
-        out.append(l);
-        out.push_back('\n');
-    }
-    return out;
+    return detail::tail_text_file(path, max_lines);
 }
 
 bool is_safe_name(std::string_view name) {

@@ -1,4 +1,5 @@
 import { noemaApi } from "../api";
+import { exportDiagnostics } from "../diagnostics";
 import { type AppState } from "../store";
 import { errorMessage, escapeHtml, externalLinkBtn, parseCsv } from "../ui";
 import type { ViewCb } from "./sessions_view";
@@ -58,6 +59,13 @@ export function renderSettingsView(state: AppState): string {
     </form>
     </section>
 
+    <section class="section">
+      <div class="section-head"><h2>诊断与排障</h2></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="settings-diag-btn">导出脱敏诊断 JSON</button>
+      </div>
+    </section>
+
     ${externalLinks.length ? `
       <section class="section">
         <div class="section-head"><h2>外部面板</h2></div>
@@ -68,7 +76,10 @@ export function renderSettingsView(state: AppState): string {
   `;
 }
 
-export function bindSettingsView(root: HTMLElement, cb: ViewCb): void {
+export function bindSettingsView(root: HTMLElement, state: AppState, cb: ViewCb): void {
+  root.querySelector<HTMLButtonElement>("#settings-diag-btn")?.addEventListener("click", () => {
+    void exportDiagnostics(state, (msg) => { void cb.onMutated(msg); }, cb.onError);
+  });
   root.querySelector<HTMLFormElement>("#settings-form")?.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.currentTarget as HTMLFormElement);

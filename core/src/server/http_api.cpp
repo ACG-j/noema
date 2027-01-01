@@ -8,6 +8,14 @@ import mcpplibs.mwrap.boost.beast;
 
 namespace noema::server::detail {
 
+std::string make_request_id();
+std::string json_escape_safe(std::string_view raw);
+std::string redact_secrets(std::string_view text);
+HttpResponseData make_error_response(
+    unsigned int status,
+    std::string_view code,
+    std::string_view message = {},
+    std::string_view request_id = {});
 std::shared_ptr<ControlServer::EventHub> make_event_hub();
 std::shared_ptr<ControlServer::BackendSessionCache> make_backend_session_cache();
 std::shared_ptr<ControlServer::SetupState> make_setup_state();
@@ -96,6 +104,9 @@ private:
         res_.result(static_cast<http::status>(reply.status));
         res_.version(req_.version());
         res_.set(http::field::server, "noema/" + std::string{noema::model::kVersion});
+        if (!reply.request_id.empty()) {
+            res_.set("X-Request-Id", reply.request_id);
+        }
         if (!reply.body.empty()) {
             res_.set(http::field::content_type, reply.content_type);
         }
@@ -106,6 +117,7 @@ private:
             }
             res_.set(http::field::access_control_allow_methods, "GET, POST, PUT, PATCH, DELETE, OPTIONS");
             res_.set(http::field::access_control_allow_headers, "Content-Type, Authorization");
+            res_.set(http::field::access_control_expose_headers, "X-Request-Id");
         }
         res_.keep_alive(false);
         res_.body() = std::move(reply.body);
@@ -293,22 +305,38 @@ noema::model::StatusSnapshot ControlServer::snapshot() const {
 HttpResponseData ControlServer::handle_http_request(const HttpRequestData& request) {
     auto match = parse_request_target(request.target);
     auto cors_origin = resolve_cors_origin(request.origin);
+    auto req_id = detail::make_request_id();
 
     HttpResponseData resp{};
     if (match.segments.size() >= 2 && match.segments[0] == "api" && match.segments[1] == "v1") {
-        resp = route_v1_api(request, match);
+        try {
+            resp = route_v1_api(request, match);
+        } catch (const std::exception& ex) {
+            log("error", "http",
+                request.method + " " + detail::redact_secrets(request.target) +
+                    " unhandled exception (" + req_id + "): " + ex.what());
+            resp = detail::make_error_response(500, "internal_error", ex.what(), req_id);
+        } catch (...) {
+            log("error", "http",
+                request.method + " " + detail::redact_secrets(request.target) +
+                    " unknown exception (" + req_id + ")");
+            resp = detail::make_error_response(500, "internal_error", "unexpected server exception", req_id);
+        }
+        if (resp.status >= 400 && resp.content_type.starts_with("application/json") &&
+            resp.body.starts_with("{") && !resp.body.contains("\"request_id\"") && resp.body.back() == '}') {
+            resp.body.pop_back();
+            resp.body += R"(,"request_id":")" + detail::json_escape_safe(req_id) + "\"}";
+        }
+        if (resp.status >= 500) {
+            std::string snippet = resp.body.size() > 240 ? resp.body.substr(0, 240) + "..." : resp.body;
+            log("error", "http",
+                request.method + " " + detail::redact_secrets(request.target) +
+                    " -> HTTP " + std::to_string(resp.status) + " (" + req_id + "): " + snippet);
+        }
     } else if (!match.segments.empty() && match.segments[0] == "api") {
-        resp = HttpResponseData{
-            .status = 404,
-            .content_type = "application/json; charset=utf-8",
-            .body = R"({"error":"unknown_api_version","hint":"use /api/v1/*"})",
-        };
+        resp = detail::make_error_response(404, "unknown_api_version", "use /api/v1/*", req_id);
     } else if (request.method != "GET") {
-        resp = HttpResponseData{
-            .status = 405,
-            .content_type = "application/json; charset=utf-8",
-            .body = R"({"error":"method_not_allowed"})",
-        };
+        resp = detail::make_error_response(405, "method_not_allowed", {}, req_id);
     } else {
         std::string web_dist_dir;
         {
@@ -326,6 +354,7 @@ HttpResponseData ControlServer::handle_http_request(const HttpRequestData& reque
             resp = std::move(*asset);
         }
     }
+    resp.request_id = std::move(req_id);
     resp.allow_origin = std::move(cors_origin);
     return resp;
 }

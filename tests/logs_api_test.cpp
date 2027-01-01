@@ -177,6 +177,92 @@ UTest rest_logs_and_encoded_session_delete{
         expect(eq(empty_logs.body, std::string{"[]"}));
     }};
 
+UTest logging_redaction_rotation_and_diagnostics{
+    "ControlServer redacts secrets, escapes ANSI/control chars, rotates log files, and exposes sanitized diagnostics",
+    tag{"server"},
+    [] {
+        auto tmp_dir = std::filesystem::temp_directory_path() / "noema_diag_log_test";
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_dir, ec);
+        std::filesystem::create_directories(tmp_dir, ec);
+        auto log_path = tmp_dir / "noema.log";
+
+        noema::model::AppConfig cfg{
+            .api_token = "SUPER_SECRET_API_TOKEN",
+            .channels = {
+                noema::model::ChannelConfig{
+                    .id = "ch_diag",
+                    .endpoint = "ws://127.0.0.1:39001",
+                    .access_token = "SUPER_SECRET_CHANNEL_TOKEN",
+                    .enabled = true,
+                },
+            },
+            .services = {
+                noema::model::ManagedServiceConfig{
+                    .id = "svc_diag",
+                    .label = "Mock Backend",
+                    .role = "channel",
+                    .backend_kind = "onebot_webui",
+                    .backend_url = "http://127.0.0.1:65432",
+                    .backend_env_file = (tmp_dir / "env").string(),
+                },
+            },
+        };
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+        srv.attach_log_file(log_path, 220);
+
+        srv.log("error", "setup",
+                "Bearer tok12345 DEEPSUKI_WEBUI_PASSWORD=pw999 \x1b[31mboom\x1b[0m line1");
+        srv.log("warn", "backend", "token=abcDEF unreachable on svc_diag");
+        srv.log("info", "control", "normal info line for rotation padding 12345678901234567890");
+
+        // Secret redaction + source/query filtering
+        auto filtered = srv.handle_http_request({
+            .method = "GET",
+            .target = "/api/v1/logs?source=setup&q=BOOM",
+            .authorization = "Bearer SUPER_SECRET_API_TOKEN",
+        });
+        expect(eq(filtered.status, 200u));
+        expect(filtered.body.contains("[REDACTED]"));
+        expect(!filtered.body.contains("tok12345"));
+        expect(!filtered.body.contains("pw999"));
+        expect(!filtered.body.contains("\x1b"));
+
+        // Log file persistence and rotation (.1 created)
+        expect(std::filesystem::exists(log_path));
+        auto rotated = log_path;
+        rotated += ".1";
+        expect(std::filesystem::exists(rotated));
+
+        // Diagnostics endpoint omits raw secrets and includes request_id on errors
+        auto diag = srv.handle_http_request({
+            .method = "GET",
+            .target = "/api/v1/diagnostics",
+            .authorization = "Bearer SUPER_SECRET_API_TOKEN",
+        });
+        expect(eq(diag.status, 200u));
+        expect(diag.body.contains(R"("api_token_set": true)"));
+        expect(diag.body.contains(R"("access_token_set": true)"));
+        expect(!diag.body.contains("SUPER_SECRET_API_TOKEN"));
+        expect(!diag.body.contains("SUPER_SECRET_CHANNEL_TOKEN"));
+        expect(!diag.body.contains("tok12345"));
+        expect(!diag.body.contains("abcDEF"));
+
+        // Error response carries request_id and valid JSON even with control chars in input
+        auto err_resp = srv.handle_http_request({
+            .method = "POST",
+            .target = "/api/v1/channels",
+            .body = R"({"id":""})",
+            .authorization = "Bearer SUPER_SECRET_API_TOKEN",
+        });
+        expect(eq(err_resp.status, 400u));
+        expect(err_resp.body.contains(R"("request_id":"req-)"));
+        expect(!err_resp.request_id.empty());
+
+        std::filesystem::remove_all(tmp_dir, ec);
+    }};
+
 UTest events_ws_stream_and_426{
     "WS /api/v1/events rejects plain HTTP with 426 and streams hello, log, dispatch, and status frames",
     tag{"server"},

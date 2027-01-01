@@ -38,6 +38,7 @@ function renderSettingsTab(ag: AgentConfig, cap: AgentCapabilities | undefined):
 }
 
 function renderPersonaTab(state: AppState, ag: AgentConfig): string {
+  const locked = state.personaLoading || Boolean(state.personaError);
   return `
     <section class="card form-stack">
       <div class="block-head">
@@ -46,9 +47,10 @@ function renderPersonaTab(state: AppState, ag: AgentConfig): string {
           <div class="muted mono">${escapeHtml(state.personaPath || ag.persona_file || "保存后自动创建")}</div>
         </div>
       </div>
-      <textarea id="persona-editor" rows="14" ${state.personaLoading ? "disabled" : ""} placeholder="写下这个助手的性格、职责和说话方式...">${escapeHtml(state.personaContent)}</textarea>
+      ${state.personaError ? `<div class="notice-bar err" style="margin:0">${escapeHtml(state.personaError)}</div>` : ""}
+      <textarea id="persona-editor" rows="14" ${locked ? "disabled" : ""} placeholder="写下这个助手的性格、职责和说话方式...">${escapeHtml(state.personaContent)}</textarea>
       <div class="form-foot">
-        <button type="button" class="btn btn-sm" id="persona-save-btn" ${state.personaLoading ? "disabled" : ""}>保存人设</button>
+        <button type="button" class="btn btn-sm" id="persona-save-btn" ${locked ? "disabled" : ""}>保存人设</button>
       </div>
     </section>`;
 }

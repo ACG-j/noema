@@ -11,6 +11,12 @@ namespace noema::server::detail {
 std::string trim_pv(std::string_view s);
 std::filesystem::path expand_home_pv(std::string_view raw);
 std::string find_host_binary(std::string_view name);
+HttpResponseData make_json_response(unsigned int status, std::string body);
+HttpResponseData make_error_response(
+    unsigned int status,
+    std::string_view code,
+    std::string_view message = {},
+    std::string_view request_id = {});
 
 struct SubosMountEntry {
     std::optional<std::string> dst{};
@@ -38,28 +44,12 @@ struct TempDirGuard {
     }
 };
 
-std::string json_esc_ru(std::string_view text) {
-    std::string out;
-    out.reserve(text.size() + 8);
-    for (char c : text) {
-        if (c == '"') out.append("\\\"");
-        else if (c == '\\') out.append("\\\\");
-        else if (c == '\n') out.append("\\n");
-        else if (c == '\r') out.append("\\r");
-        else if (c == '\t') out.append("\\t");
-        else out.push_back(c);
-    }
-    return out;
-}
-
 HttpResponseData ru_json(unsigned int status, std::string body) {
-    return {.status = status, .content_type = "application/json; charset=utf-8", .body = std::move(body)};
+    return make_json_response(status, std::move(body));
 }
 
 HttpResponseData ru_error(unsigned int status, std::string_view code, std::string_view message = {}) {
-    std::string body = R"({"error":")" + json_esc_ru(code) + "\"";
-    if (!message.empty()) body += R"(,"message":")" + json_esc_ru(message) + "\"";
-    return ru_json(status, body + "}");
+    return make_error_response(status, code, message);
 }
 
 std::string strip_v(std::string_view raw) {

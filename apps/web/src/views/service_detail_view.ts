@@ -152,6 +152,7 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
       </section>
 
       ${state.backendError ? `<section class="section"><div class="notice-bar err" style="margin:0">${escapeHtml(state.backendError)}</div></section>` : ""}
+      ${!state.backendError && state.backendWarning ? `<section class="section"><div class="notice-bar warn" style="margin:0">${escapeHtml(state.backendWarning)}</div></section>` : ""}
 
       ${renderBindingSection(state, svc)}
 
@@ -161,11 +162,13 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
             <div class="section-head">
               <h2>登录</h2>
               <div class="actions">
-                <button type="button" class="btn btn-sm" id="sd-qr-btn">获取二维码</button>
+                <button type="button" class="btn btn-sm" id="sd-qr-btn" ${state.backendQrLoading ? "disabled" : ""}>${state.backendQrLoading ? "生成中…" : (qrUrl ? "刷新二维码" : "获取二维码")}</button>
                 <button type="button" class="btn btn-danger btn-sm" id="sd-logout-btn">退出</button>
               </div>
             </div>
-            ${qrUrl ? `<div class="qr-box"><img src="${qrUrl}" alt="QR" /></div>` : `<div class="muted">${qqOnline ? `当前在线：${escapeHtml(accountName || String(accountId))}` : "未登录"}</div>`}
+            ${qrUrl
+              ? `<div class="qr-box"><img src="${qrUrl}" alt="QR" /><div class="muted">${state.backendQrPolling ? "请使用手机 QQ 扫码登录，登录后自动刷新…" : "已生成二维码，扫码后点击刷新或重新获取"}</div></div>`
+              : `<div class="muted">${qqOnline ? `当前在线：${escapeHtml(accountName || String(accountId))}` : "未登录"}</div>`}
           </div>
           <div class="panel">
             <div class="section-head">
@@ -216,16 +219,23 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
   `;
 }
 
+export interface ServiceDetailHooks {
+  reloadBackend: (force?: boolean) => void;
+  onQrStarted: (serviceId: string) => void;
+  onQrStopped: () => void;
+  onAfterServiceAction: (serviceId: string, action: "start" | "stop" | "restart") => void;
+}
+
 export function bindServiceDetailView(
   root: HTMLElement,
   state: AppState,
   serviceId: string,
   cb: ViewCb,
-  reloadBackend: (force?: boolean) => void,
+  hooks: ServiceDetailHooks,
 ): void {
   root.querySelector<HTMLButtonElement>("#sd-back")?.addEventListener("click", () => navigate({ name: "services" }));
   root.querySelector<HTMLButtonElement>("#sd-refresh")?.addEventListener("click", () => {
-    reloadBackend(true);
+    hooks.reloadBackend(true);
     void cb.onMutated("");
   });
   root.querySelector<HTMLButtonElement>("#sd-open-ch")?.addEventListener("click", () => {
@@ -275,7 +285,7 @@ export function bindServiceDetailView(
         .serviceAction(serviceId, action)
         .then(() => {
           state.serviceBusyId = null;
-          reloadBackend(true);
+          hooks.onAfterServiceAction(serviceId, action);
           return cb.onMutated(`${serviceId} 已${action === "start" ? "启动" : action === "stop" ? "停止" : "重启"}`);
         })
         .catch((err) => { state.serviceBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
@@ -283,25 +293,48 @@ export function bindServiceDetailView(
   });
 
   root.querySelector<HTMLButtonElement>("#sd-qr-btn")?.addEventListener("click", () => {
+    state.backendQrLoading = true;
+    state.backendError = "";
+    cb.onRerender();
+    let startWarning = "";
     void noemaApi
       .backendLoginStart(serviceId)
-      .catch(() => {})
+      .catch((err) => { startWarning = errorMessage(err); })
       .then(() => noemaApi.backendQrBlob(serviceId))
       .then((blob) => {
         if (state.backendQrUrl) URL.revokeObjectURL(state.backendQrUrl);
         state.backendForService = serviceId;
         state.backendQrUrl = URL.createObjectURL(blob);
+        state.backendQrLoading = false;
         state.backendError = "";
+        state.backendWarning = startWarning ? `启动登录流程返回提示：${startWarning}` : "";
+        hooks.onQrStarted(serviceId);
         cb.onRerender();
       })
-      .catch((err) => cb.onError(errorMessage(err)));
+      .catch((err) => {
+        state.backendQrLoading = false;
+        const msg = startWarning ? `${startWarning}；获取二维码失败：${errorMessage(err)}` : errorMessage(err);
+        state.backendError = msg;
+        cb.onRerender();
+        cb.onError(msg);
+      });
   });
 
   root.querySelector<HTMLButtonElement>("#sd-logout-btn")?.addEventListener("click", () => {
     if (!window.confirm("确定退出当前 QQ 账号？")) return;
+    hooks.onQrStopped();
     void noemaApi
       .backendLogout(serviceId)
-      .then(() => { reloadBackend(true); return cb.onMutated("已退出登录"); })
+      .then(() => {
+        if (state.backendQrUrl) {
+          URL.revokeObjectURL(state.backendQrUrl);
+          state.backendQrUrl = "";
+        }
+        state.backendContacts = null;
+        state.backendWarning = "";
+        hooks.reloadBackend(true);
+        return cb.onMutated("已退出登录");
+      })
       .catch((err) => cb.onError(errorMessage(err)));
   });
 
@@ -343,7 +376,7 @@ export function bindServiceDetailView(
       .upgradeServiceRuntime(serviceId, { restart: true })
       .then((res) => {
         state.serviceBusyId = null;
-        reloadBackend(true);
+        hooks.reloadBackend(true);
         return cb.onMutated(res.detail || `已升级至 v${res.target_version}`);
       })
       .catch((err) => { state.serviceBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });

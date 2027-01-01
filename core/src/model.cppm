@@ -299,6 +299,7 @@ struct AppConfig {
     std::string web_dist_dir{"apps/web/dist"};
     std::string personas_dir{"config/personas"};
     std::string sessions_file{};
+    std::string log_file{};
     std::string api_token{};
     std::vector<std::string> cors_origins{};
     std::string default_agent_id{};

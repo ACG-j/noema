@@ -8,6 +8,13 @@ import noema.subos;
 
 namespace noema::server::detail {
 
+HttpResponseData make_json_response(unsigned int status, std::string body);
+HttpResponseData make_error_response(
+    unsigned int status,
+    std::string_view code,
+    std::string_view message = {},
+    std::string_view request_id = {});
+
 std::expected<noema::model::ChannelConfig, std::string> patch_channel_json(
     const noema::model::ChannelConfig& base,
     std::string_view patch_json);
@@ -22,37 +29,12 @@ namespace noema::server {
 
 namespace {
 
-std::string json_escape(std::string_view text) {
-    std::string out;
-    out.reserve(text.size() + 8);
-    for (char c : text) {
-        switch (c) {
-            case '"': out.append("\\\""); break;
-            case '\\': out.append("\\\\"); break;
-            case '\n': out.append("\\n"); break;
-            case '\r': out.append("\\r"); break;
-            case '\t': out.append("\\t"); break;
-            default: out.push_back(c); break;
-        }
-    }
-    return out;
-}
-
 HttpResponseData json_response(unsigned int status, std::string body) {
-    return HttpResponseData{
-        .status = status,
-        .content_type = "application/json; charset=utf-8",
-        .body = std::move(body),
-    };
+    return detail::make_json_response(status, std::move(body));
 }
 
 HttpResponseData error_response(unsigned int status, std::string_view code, std::string_view message = {}) {
-    std::string body = R"({"error":")" + json_escape(code) + "\"";
-    if (!message.empty()) {
-        body += R"(,"message":")" + json_escape(message) + "\"";
-    }
-    body += "}";
-    return json_response(status, std::move(body));
+    return detail::make_error_response(status, code, message);
 }
 
 HttpResponseData from_json_expected(std::expected<std::string, std::string> encoded, unsigned int ok_status = 200) {
@@ -367,6 +349,9 @@ HttpResponseData ControlServer::route_v1_api(const HttpRequestData& request, con
     }
     if (resource == "logs") {
         return handle_logs(request, match);
+    }
+    if (resource == "diagnostics" && segs.size() == 3) {
+        return handle_diagnostics(request);
     }
     if (resource == "settings") {
         return handle_settings(request, match);
