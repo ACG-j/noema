@@ -35,5 +35,6 @@ noema serve -c config/noema.example.json
 ## Related
 
 - `noema init` -- Create a persistent config file first.
+- `noema open` -- Open the running web console in the browser.
 - `noema status` -- Print a non-blocking status snapshot.
 - `noema service` -- Manage external IM or agent backends.

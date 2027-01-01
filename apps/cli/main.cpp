@@ -1,6 +1,7 @@
 import std;
 import noema;
 import noema.cli;
+import noema.cli_ops;
 import mcpplibs.cmdline;
 import mcpplibs.mwrap.boost.asio;
 
@@ -481,12 +482,60 @@ int run_subos_api(std::string method, std::string target) {
     return 0;
 }
 
+int cmd_open(const ParsedArgs& parsed) {
+    auto loaded = load_cfg_or_default(parsed, true);
+    if (!loaded) {
+        std::println(std::cerr, "error: {}", loaded.error());
+        return 1;
+    }
+    return noema::cli_ops::open_console(loaded->second, parsed.is_flag_set("print-only"));
+}
+
+int cmd_update(const ParsedArgs& parsed) {
+    auto loaded = load_cfg_or_default(parsed, true);
+    if (!loaded) {
+        std::println(std::cerr, "error: {}", loaded.error());
+        return 1;
+    }
+    auto [cfg_path, cfg] = std::move(*loaded);
+    noema::router::Router router{cfg};
+    noema::server::ControlServer server{cfg, router};
+    if (!cfg_path.empty() && cfg_path.filename() != "noema.example.json") server.set_config_path(cfg_path);
+    std::string target_id = parsed.positional_count() > 0 ? parsed.positional(0) : "";
+    return noema::cli_ops::run_update(
+        server, cfg, target_id,
+        parsed.is_flag_set("check"),
+        parsed.is_flag_set("plugins"),
+        parsed.is_flag_set("no-restart"),
+        parsed.is_flag_set("json"));
+}
+
+int cmd_service_logs(const ParsedArgs& p) {
+    auto lines = p.value_as<std::size_t>("lines").value_or(80);
+    if (!p.is_flag_set("follow")) {
+        return run_service_api(p, "GET", "/api/v1/services/" + p.positional(0) + "/logs?lines=" + std::to_string(lines),
+                               {}, true, false, true);
+    }
+    auto loaded = load_cfg_or_default(p, true);
+    if (!loaded) {
+        std::println(std::cerr, "error: {}", loaded.error());
+        return 1;
+    }
+    auto [cfg_path, cfg] = std::move(*loaded);
+    noema::router::Router router{cfg};
+    noema::server::ControlServer server{cfg, router};
+    if (!cfg_path.empty() && cfg_path.filename() != "noema.example.json") server.set_config_path(cfg_path);
+    return noema::cli_ops::follow_service_logs(server, cfg, p.positional(0), lines);
+}
+
 App build_cli_app() {
     return noema::cli::build_cli(noema::cli::CliHandlers{
         .init = cmd_init,
         .serve = cmd_serve,
+        .open = cmd_open,
         .status = cmd_status,
         .doctor = cmd_doctor,
+        .update = cmd_update,
         .version = cmd_version,
         .service_list = [](const ParsedArgs& p) {
             return run_service_api(p, "GET", "/api/v1/services", {}, false, true);
@@ -500,11 +549,7 @@ App build_cli_app() {
         .service_restart = [](const ParsedArgs& p) {
             return run_service_api(p, "POST", "/api/v1/services/" + p.positional(0) + "/restart");
         },
-        .service_logs = [](const ParsedArgs& p) {
-            auto lines = p.value_as<std::size_t>("lines").value_or(80);
-            return run_service_api(p, "GET", "/api/v1/services/" + p.positional(0) + "/logs?lines=" + std::to_string(lines),
-                                   {}, true, false, true);
-        },
+        .service_logs = cmd_service_logs,
         .service_bind = cmd_service_bind,
         .service_remove = [](const ParsedArgs& p) {
             return run_service_api(p, "DELETE", "/api/v1/services/" + p.positional(0));

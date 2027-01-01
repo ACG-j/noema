@@ -1,6 +1,6 @@
 import { noemaApi } from "../api";
 import { exportDiagnostics } from "../diagnostics";
-import { type AppState } from "../store";
+import { applyUiScale, type AppState, type UiScale } from "../store";
 import { errorMessage, escapeHtml, externalLinkBtn, parseCsv } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
@@ -28,6 +28,25 @@ export function renderSettingsView(state: AppState): string {
     <header class="page-head">
       <div class="page-head-main"><h1>设置</h1></div>
     </header>
+
+    <section class="section">
+      <div class="section-head"><h2>显示与缩放</h2></div>
+      <div class="panel form-stack">
+        <div class="fields-2">
+          <label class="span-2">
+            <span>界面缩放</span>
+            <select id="settings-ui-scale">
+              <option value="auto" ${state.uiScale === "auto" ? "selected" : ""}>自动适配（高分屏自动放大）</option>
+              <option value="compact" ${state.uiScale === "compact" ? "selected" : ""}>紧凑（13px）</option>
+              <option value="standard" ${state.uiScale === "standard" ? "selected" : ""}>标准（14px）</option>
+              <option value="large" ${state.uiScale === "large" ? "selected" : ""}>放大（16px）</option>
+              <option value="xlarge" ${state.uiScale === "xlarge" ? "selected" : ""}>超大（18px）</option>
+            </select>
+            <span class="field-hint">切换立即生效，仅保存在当前浏览器；也可在 Ctrl+K 命令面板中切换。</span>
+          </label>
+        </div>
+      </div>
+    </section>
 
     <section class="section">
     <form id="settings-form" class="panel form-stack">
@@ -77,6 +96,12 @@ export function renderSettingsView(state: AppState): string {
 }
 
 export function bindSettingsView(root: HTMLElement, state: AppState, cb: ViewCb): void {
+  root.querySelector<HTMLSelectElement>("#settings-ui-scale")?.addEventListener("change", (ev) => {
+    const scale = (ev.currentTarget as HTMLSelectElement).value as UiScale;
+    state.uiScale = scale;
+    applyUiScale(scale);
+    cb.onRerender();
+  });
   root.querySelector<HTMLButtonElement>("#settings-diag-btn")?.addEventListener("click", () => {
     void exportDiagnostics(state, (msg) => { void cb.onMutated(msg); }, cb.onError);
   });

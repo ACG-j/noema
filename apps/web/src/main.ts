@@ -1,6 +1,9 @@
 import "./style.css";
-import { ApiError, eventsWsUrl, getApiToken, noemaApi, setApiToken, type NoemaEvent } from "./api";
-import { agentCap, createInitialState, navigate, parseHash, type AppState } from "./store";
+import { ApiError, eventsWsUrl, noemaApi, type NoemaEvent } from "./api";
+import { captureDomSnapshot, restoreDomSnapshot } from "./dom_preserve";
+import { bindModals, renderCreateModal, renderTokenModal } from "./modals";
+import { bindCommandPalette, renderCommandPalette, type PaletteDeps } from "./palette";
+import { agentCap, applyUiScale, createInitialState, navigate, parseHash, serviceAlertBadge, sidebarStatus, type AppState } from "./store";
 import { errorMessage, escapeHtml, ICONS } from "./ui";
 import { bindHomeView, renderHomeView } from "./views/home_view";
 import { bindSetupView, renderSetupView } from "./views/setup_view";
@@ -17,6 +20,7 @@ declare const __APP_VERSION__: string;
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 const state: AppState = createInitialState();
+applyUiScale(state.uiScale);
 
 let wsSocket: WebSocket | null = null;
 let wsRetryMs = 1000;
@@ -62,7 +66,7 @@ function clearNotice(): void {
 }
 
 function canLiveRerender(): boolean {
-  if (state.showTokenModal || state.showCreateModal || state.showCreateAgent || state.showCreateService) return false;
+  if (state.showTokenModal || state.showCreateModal || state.showCreateAgent || state.showCreateService || state.showPalette) return false;
   if (state.route.name === "channel" || state.route.name === "settings" || state.route.name === "setup" || state.route.name === "service") return false;
   if (state.route.name === "agent" && state.route.sub !== "activity") return false;
   if (state.route.name === "logs" && state.logPaused) return false;
@@ -139,10 +143,13 @@ function scheduleBackendRefresh(serviceId: string, action: "start" | "stop" | "r
     return;
   }
   loadServiceBackend(true);
-  for (const delay of [800, 2200, 4200]) {
+  for (const delay of [900, 2400, 4600]) {
     const tid = window.setTimeout(() => {
       if (state.route.name === "service" && state.route.id === serviceId) {
         loadServiceBackend(true);
+      }
+      if (state.route.name === "services" || state.route.name === "home") {
+        void noemaApi.services().then((svcs) => { state.services = svcs; if (canLiveRerender()) render(); }).catch(() => {});
       }
     }, delay);
     startupRetryTimers.push(tid);
@@ -209,15 +216,31 @@ function startSetupPoll(): void {
   }, 1200);
 }
 
-function loadVersions(refresh = false): void {
+function syncSetupJobStatus(): void {
+  void noemaApi
+    .setupStatus()
+    .then((job) => {
+      state.setupJob = job;
+      if (job.running) {
+        startSetupPoll();
+        render();
+      }
+    })
+    .catch(() => {});
+}
+
+function loadVersions(refresh = false, silent = false): void {
   if (state.versionsLoading) return;
   state.versionsLoading = true;
-  render();
+  if (!silent) render();
   void noemaApi
     .versions(refresh)
-    .then((snap) => { state.versions = snap.components; })
-    .catch((err) => setNotice("err", errorMessage(err)))
-    .finally(() => { state.versionsLoading = false; render(); });
+    .then((snap) => { state.versions = snap.components; state.versionsLoaded = true; })
+    .catch((err) => { if (!silent) setNotice("err", errorMessage(err)); })
+    .finally(() => {
+      state.versionsLoading = false;
+      if (!silent || canLiveRerender()) render();
+    });
 }
 
 function loadServiceBackend(force = false): void {
@@ -240,7 +263,10 @@ function loadServiceBackend(force = false): void {
     .then(([status, contacts, qsign]) => {
       if (seq !== backendLoadSeq) return;
       state.backendStatus = status;
-      if (contacts !== null) state.backendContacts = contacts;
+      if (contacts !== null) {
+        state.backendContacts = contacts;
+        state.contactsByService[targetId] = contacts;
+      }
       if (qsign !== null) state.backendQsign = qsign;
       state.backendError = "";
       state.backendWarning = warnings.join("；");
@@ -257,7 +283,8 @@ function loadServiceBackend(force = false): void {
     });
 }
 
-async function refreshAll(): Promise<boolean> {
+async function refreshAll(includeProbe?: boolean): Promise<boolean> {
+  const wantProbe = includeProbe ?? (state.setupProbe === null || state.route.name === "setup" || state.route.name === "agents" || state.route.name === "home");
   const warnings: string[] = [];
   try {
     const [, capabilities, settings, status, channels, agents, sessions, logs, services, subosList, subosPs, setupProbe] = await Promise.all([
@@ -267,7 +294,9 @@ async function refreshAll(): Promise<boolean> {
       noemaApi.services(),
       noemaApi.subosList().catch((err) => { warnings.push(`SubOS 列表：${errorMessage(err)}`); return { entries: [] }; }),
       noemaApi.subosPs().catch((err) => { warnings.push(`SubOS 会话：${errorMessage(err)}`); return []; }),
-      noemaApi.setupProbe().catch((err) => { warnings.push(`环境探测：${errorMessage(err)}`); return null; }),
+      wantProbe
+        ? noemaApi.setupProbe().catch((err) => { warnings.push(`环境探测：${errorMessage(err)}`); return state.setupProbe; })
+        : Promise.resolve(state.setupProbe),
     ]);
     state.capabilities = capabilities;
     state.settings = settings;
@@ -354,28 +383,10 @@ function connectEventsWs(): void {
   socket.addEventListener("error", () => socket.close());
 }
 
-function renderCreateModal(): string {
-  if (!state.showCreateModal) return "";
-  const drivers = state.capabilities.channel_drivers;
-  return `
-    <div class="modal-bg">
-      <form id="create-conn-form" class="modal card form-stack">
-        <div class="block-head"><h2>新建连接</h2><button type="button" class="btn-link" id="create-conn-cancel">取消</button></div>
-        <div class="fields-2">
-          <label><span>连接名称</span><input name="id" required placeholder="例如：qq_main" /></label>
-          <label><span>平台类型</span><select name="driver" id="modal-driver-select">${drivers.map((d) => `<option value="${escapeHtml(d.driver)}" data-ep="${escapeHtml(d.default_endpoint)}">${escapeHtml(d.label)}</option>`).join("")}</select></label>
-          <label class="span-2"><span>连接地址</span><input name="endpoint" id="modal-ep-input" required value="${escapeHtml(drivers[0]?.default_endpoint ?? "ws://127.0.0.1:5701")}" /></label>
-        </div>
-        <details class="adv"><summary>高级选项</summary><div class="adv-inner"><label><span>Access Token</span><input name="access_token" type="password" placeholder="留空无密码" /></label><label><span>原厂面板地址</span><input name="admin_url" placeholder="http://127.0.0.1:6099" /></label></div></details>
-        <div class="form-foot"><label class="check"><input type="checkbox" name="require_mention_in_group" checked /> 群聊需 @</label><button type="submit" class="btn btn-sm">创建并启用</button></div>
-      </form>
-    </div>`;
-}
-
 function render(): void {
-  const online = state.status?.connected_channels ?? 0;
-  const subText = state.connError ? "未连接" : online > 0 ? `在线 · ${online} 个连接` : state.wsConnected ? "已就绪" : "连接中";
-  const subDot = state.connError ? "err" : online > 0 || state.wsConnected ? "ok" : "warn";
+  const snap = captureDomSnapshot(root);
+  const sideStat = sidebarStatus(state);
+  const svcBadge = serviceAlertBadge(state);
   const isActive = (n: string) =>
     n === "home" ? state.route.name === "home" || state.route.name === "channel"
       : n === "services" ? state.route.name === "services" || state.route.name === "service"
@@ -394,27 +405,35 @@ function render(): void {
   else if (state.route.name === "logs") viewHtml = renderLogsView(state);
   else viewHtml = renderSettingsView(state);
 
-  const tokenModal = state.showTokenModal
-    ? `<div class="modal-bg"><form id="token-form" class="modal card form-stack"><div class="block-head"><h2>访问密码</h2>${state.authRequired ? "" : `<button type="button" class="btn-link" id="token-cancel">关闭</button>`}</div><p class="muted">输入后端配置的 <code>api_token</code> 以解锁控制面。</p>${state.tokenError ? `<div class="notice-bar err" style="margin:0">${escapeHtml(state.tokenError)}</div>` : ""}<input id="token-input" type="password" value="${escapeHtml(getApiToken())}" placeholder="留空表示无密码" /><div class="form-foot"><button type="button" class="btn btn-ghost btn-sm" id="token-clear">清除</button><button type="submit" class="btn btn-sm">保存并连接</button></div></form></div>`
-    : "";
-
   const toastHtml = state.notice
     ? `<div class="toast ${state.notice.kind}" role="${state.notice.kind === "err" ? "alert" : "status"}"><span class="toast-msg">${escapeHtml(state.notice.text)}</span>${state.notice.kind === "err" ? `<div class="toast-actions"><button type="button" class="toast-btn" id="toast-copy">复制</button><button type="button" class="toast-btn" id="toast-close">关闭</button></div>` : ""}</div>`
     : "";
 
+  const palDeps: PaletteDeps = {
+    onRefresh: () => void refreshAll(true),
+    onCheckVersions: (refresh) => loadVersions(refresh, false),
+    onMutated: (msg) => setNotice("ok", msg),
+    onError: (msg) => setNotice("err", msg),
+    onRerender: () => render(),
+  };
+
   root.innerHTML = `
     <div class="shell">
       <aside class="sidebar">
-        <div class="brand"><div class="brand-mark">N</div><div class="brand-text"><div class="brand-title">Noema</div><div class="brand-sub"><i class="dot ${subDot}"></i>${escapeHtml(subText)}</div></div></div>
+        <div class="brand"><div class="brand-mark">N</div><div class="brand-text"><div class="brand-title">Noema</div><div class="brand-sub"><i class="dot ${sideStat.dot}"></i>${escapeHtml(sideStat.text)}</div></div></div>
+        <button type="button" class="palette-trigger" id="palette-open-btn" title="快速跳转 (Ctrl+K)">
+          <span class="palette-trigger-left">${ICONS.search}<span class="palette-trigger-text">跳转 / 命令…</span></span>
+          <span class="kbd">Ctrl K</span>
+        </button>
         <nav class="nav">
-          <button type="button" class="nav-btn ${isActive("home") ? "active" : ""}" data-nav="home">${ICONS.home}<span>首页</span></button>
-          <button type="button" class="nav-btn ${isActive("setup") ? "active" : ""}" data-nav="setup">${ICONS.setup}<span>开箱配置</span></button>
-          <button type="button" class="nav-btn ${isActive("services") ? "active" : ""}" data-nav="services">${ICONS.services}<span>服务与环境</span></button>
-          <button type="button" class="nav-btn ${isActive("sessions") ? "active" : ""}" data-nav="sessions">${ICONS.sessions}<span>会话</span></button>
-          <button type="button" class="nav-btn ${isActive("agents") ? "active" : ""}" data-nav="agents">${ICONS.agents}<span>助手</span></button>
-          <button type="button" class="nav-btn ${isActive("logs") ? "active" : ""}" data-nav="logs">${ICONS.logs}<span>日志</span></button>
+          <button type="button" class="nav-btn ${isActive("home") ? "active" : ""}" data-nav="home">${ICONS.home}<span class="nav-label">首页</span></button>
+          <button type="button" class="nav-btn ${isActive("setup") ? "active" : ""}" data-nav="setup">${ICONS.setup}<span class="nav-label">开箱配置</span></button>
+          <button type="button" class="nav-btn ${isActive("services") ? "active" : ""}" data-nav="services">${ICONS.services}<span class="nav-label">服务与环境</span>${svcBadge ? `<span class="nav-badge ${svcBadge.kind}">${svcBadge.count}</span>` : ""}</button>
+          <button type="button" class="nav-btn ${isActive("sessions") ? "active" : ""}" data-nav="sessions">${ICONS.sessions}<span class="nav-label">会话</span></button>
+          <button type="button" class="nav-btn ${isActive("agents") ? "active" : ""}" data-nav="agents">${ICONS.agents}<span class="nav-label">助手</span></button>
+          <button type="button" class="nav-btn ${isActive("logs") ? "active" : ""}" data-nav="logs">${ICONS.logs}<span class="nav-label">日志</span></button>
           <div class="nav-sep"></div>
-          <button type="button" class="nav-btn ${isActive("settings") ? "active" : ""}" data-nav="settings">${ICONS.settings}<span>设置</span></button>
+          <button type="button" class="nav-btn ${isActive("settings") ? "active" : ""}" data-nav="settings">${ICONS.settings}<span class="nav-label">设置</span></button>
         </nav>
         <div class="side-foot"><span class="side-ver">v${escapeHtml(state.status?.version ?? __APP_VERSION__)}</span><button type="button" class="btn-link" id="global-refresh">${ICONS.refresh}<span>刷新</span></button></div>
       </aside>
@@ -425,14 +444,21 @@ function render(): void {
       </main>
     </div>
     ${toastHtml}
-    ${renderCreateModal()}
-    ${tokenModal}
+    ${renderCreateModal(state)}
+    ${renderTokenModal(state)}
+    ${renderCommandPalette(state, palDeps)}
   `;
 
+  root.querySelector<HTMLButtonElement>("#palette-open-btn")?.addEventListener("click", () => {
+    state.showPalette = true;
+    state.paletteQuery = "";
+    state.paletteIndex = 0;
+    render();
+  });
   root.querySelectorAll<HTMLButtonElement>("[data-nav]").forEach((btn) => {
     btn.addEventListener("click", () => navigate({ name: btn.dataset.nav as "home" | "setup" | "services" | "sessions" | "agents" | "logs" | "settings" }));
   });
-  root.querySelector<HTMLButtonElement>("#global-refresh")?.addEventListener("click", () => void refreshAll());
+  root.querySelector<HTMLButtonElement>("#global-refresh")?.addEventListener("click", () => void refreshAll(true));
   root.querySelector<HTMLButtonElement>("#toast-close")?.addEventListener("click", clearNotice);
   root.querySelector<HTMLButtonElement>("#toast-copy")?.addEventListener("click", (ev) => {
     const btn = ev.currentTarget as HTMLButtonElement;
@@ -440,51 +466,16 @@ function render(): void {
       void navigator.clipboard.writeText(state.notice.text).then(() => { btn.textContent = "已复制"; }).catch(() => {});
     }
   });
-  root.querySelector<HTMLButtonElement>("#create-conn-cancel")?.addEventListener("click", () => { state.showCreateModal = false; render(); });
-  root.querySelector<HTMLSelectElement>("#modal-driver-select")?.addEventListener("change", (ev) => {
-    const ep = (ev.currentTarget as HTMLSelectElement).selectedOptions[0]?.dataset.ep ?? "";
-    const input = root.querySelector<HTMLInputElement>("#modal-ep-input");
-    if (ep && input) input.value = ep;
-  });
-  root.querySelector<HTMLFormElement>("#create-conn-form")?.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(ev.currentTarget as HTMLFormElement);
-    const id = String(fd.get("id") ?? "").trim();
-    void noemaApi.createChannel({
-      id, protocol: "onebot_v11", driver: String(fd.get("driver") ?? "deepsuki"),
-      endpoint: String(fd.get("endpoint") ?? "").trim(),
-      access_token: String(fd.get("access_token") ?? "").trim(),
-      admin_url: String(fd.get("admin_url") ?? "").trim(),
-      require_mention_in_group: fd.get("require_mention_in_group") === "on",
-      enabled: true,
-    }).then(async () => { state.showCreateModal = false; await refreshAll(); setNotice("ok", `已创建连接 ${id}`); })
-      .catch((err) => setNotice("err", errorMessage(err)));
-  });
-  root.querySelector<HTMLButtonElement>("#token-cancel")?.addEventListener("click", () => { state.showTokenModal = false; state.tokenError = ""; render(); });
-  root.querySelector<HTMLButtonElement>("#token-clear")?.addEventListener("click", () => {
-    setApiToken("");
-    state.tokenError = "";
-    void refreshAll().then((ok) => {
-      if (ok) { state.showTokenModal = false; reconnectWsNow(); render(); }
-      else { state.tokenError = "当前后端需要有效 API Token"; render(); }
-    });
-  });
-  root.querySelector<HTMLFormElement>("#token-form")?.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    setApiToken(root.querySelector<HTMLInputElement>("#token-input")?.value ?? "");
-    state.tokenError = "";
-    void refreshAll().then((ok) => {
-      if (ok) {
-        state.showTokenModal = false;
-        reconnectWsNow();
-        if (state.route.name === "services" && state.versions.length === 0) loadVersions(false);
-        if (state.route.name === "service") loadServiceBackend(true);
-        setNotice("ok", "已解锁并刷新");
-      } else if (state.authRequired) {
-        state.tokenError = "API Token 不正确，请重新输入";
-        render();
-      }
-    });
+  bindModals(root, state, {
+    refreshAll,
+    reconnectWsNow,
+    onUnlocked: () => {
+      if (!state.versionsLoaded) loadVersions(false, state.route.name !== "services");
+      if (state.route.name === "service") loadServiceBackend(true);
+      if (state.route.name === "setup") syncSetupJobStatus();
+    },
+    onNotice: setNotice,
+    onRerender: () => render(),
   });
 
   const host = root.querySelector<HTMLDivElement>("#view-host")!;
@@ -494,9 +485,9 @@ function render(): void {
     onRerender: () => render(),
   };
 
-  if (state.route.name === "home") bindHomeView(host, state, () => render(), () => { state.showCreateModal = true; render(); });
+  if (state.route.name === "home") bindHomeView(host, state, cb, scheduleBackendRefresh);
   else if (state.route.name === "setup") bindSetupView(host, state, cb, startSetupPoll);
-  else if (state.route.name === "services") bindServicesView(host, state, cb, loadVersions);
+  else if (state.route.name === "services") bindServicesView(host, state, cb, loadVersions, scheduleBackendRefresh);
   else if (state.route.name === "service") {
     bindServiceDetailView(host, state, state.route.id, cb, {
       reloadBackend: loadServiceBackend,
@@ -510,7 +501,27 @@ function render(): void {
   else if (state.route.name === "agent") bindAgentDetailView(host, state, state.route.id, cb);
   else if (state.route.name === "logs") bindLogsView(host, state, cb);
   else bindSettingsView(host, state, cb);
+
+  bindCommandPalette(root, state, palDeps);
+  if (!state.showPalette) restoreDomSnapshot(root, snap);
 }
+
+window.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+    ev.preventDefault();
+    state.showPalette = !state.showPalette;
+    if (state.showPalette) { state.paletteQuery = ""; state.paletteIndex = 0; }
+    render();
+    return;
+  }
+  if (ev.key === "Escape") {
+    if (state.showPalette) { state.showPalette = false; state.paletteQuery = ""; render(); }
+    else if (state.showCreateModal) { state.showCreateModal = false; render(); }
+    else if (state.showTokenModal && !state.authRequired) { state.showTokenModal = false; state.tokenError = ""; render(); }
+    else if (state.showCreateService) { state.showCreateService = false; render(); }
+    else if (state.showCreateAgent) { state.showCreateAgent = false; render(); }
+  }
+});
 
 window.addEventListener("error", (ev) => {
   const msg = ev.error ? errorMessage(ev.error) : (ev.message || "页面脚本异常");
@@ -544,19 +555,21 @@ window.addEventListener("hashchange", () => {
     if (state.backendQrUrl) { URL.revokeObjectURL(state.backendQrUrl); state.backendQrUrl = ""; }
     loadServiceBackend(true);
   }
-  if (state.route.name === "services" && state.versions.length === 0) loadVersions(false);
+  if (state.route.name === "services" && !state.versionsLoaded) loadVersions(false, false);
+  if (state.route.name === "setup") syncSetupJobStatus();
   maybeLoadPersona();
   render();
 });
 
 window.setInterval(() => {
   if (document.hidden || state.wsConnected || state.authRequired) return;
-  if (canLiveRerender()) void refreshAll();
+  if (canLiveRerender()) void refreshAll(false);
 }, 5000);
 
-void refreshAll().then((ok) => {
+void refreshAll(true).then((ok) => {
   if (ok) {
     connectEventsWs();
-    if (state.route.name === "services") loadVersions(false);
+    if (!state.versionsLoaded) loadVersions(false, state.route.name !== "services");
+    if (state.route.name === "setup") syncSetupJobStatus();
   }
 });

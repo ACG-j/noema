@@ -59,6 +59,7 @@ function renderBindingSection(state: AppState, svc: ManagedServiceState): string
   const linkedCh = svc.bound_channel_id ? state.channels.find((c) => c.id === svc.bound_channel_id) : undefined;
   const isNative = svc.bound_mode === "native";
   const isChannel = svc.bound_mode === "channel";
+  const reversePort = svc.reverse_ws_port || 8301;
 
   return `
     <section class="section">
@@ -78,7 +79,7 @@ function renderBindingSection(state: AppState, svc: ManagedServiceState): string
           </label>
           <label id="sd-bind-port-wrap" style="${isChannel ? "display:none" : ""}">
             <span>反向 WS 端口</span>
-            <input name="reverse_ws_port" type="number" min="1" max="65535" value="8301" />
+            <input name="reverse_ws_port" type="number" min="1" max="65535" value="${reversePort}" />
           </label>
           <label id="sd-bind-ep-wrap" style="${isChannel ? "" : "display:none"}">
             <span>OneBot WS 地址</span>
@@ -113,6 +114,7 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
   }
 
   const busy = state.serviceBusyId === svc.id;
+  const upgrading = state.runtimeUpgradeBusyId === svc.id;
   const st = state.backendForService === svc.id ? state.backendStatus : null;
   const contacts = state.backendForService === svc.id ? state.backendContacts : null;
   const qsign = state.backendForService === svc.id ? state.backendQsign : null;
@@ -162,12 +164,12 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
             <div class="section-head">
               <h2>登录</h2>
               <div class="actions">
-                <button type="button" class="btn btn-sm" id="sd-qr-btn" ${state.backendQrLoading ? "disabled" : ""}>${state.backendQrLoading ? "生成中…" : (qrUrl ? "刷新二维码" : "获取二维码")}</button>
-                <button type="button" class="btn btn-danger btn-sm" id="sd-logout-btn">退出</button>
+                <button type="button" class="btn btn-sm" id="sd-qr-btn" ${state.backendQrLoading ? "disabled" : ""}>${state.backendQrLoading ? `<span class="spin"></span><span>生成中…</span>` : (qrUrl ? "刷新二维码" : "获取二维码")}</button>
+                <button type="button" class="btn btn-danger btn-sm" id="sd-logout-btn" ${!qqOnline ? `disabled title="当前未登录"` : ""}>退出</button>
               </div>
             </div>
             ${qrUrl
-              ? `<div class="qr-box"><img src="${qrUrl}" alt="QR" /><div class="muted">${state.backendQrPolling ? "请使用手机 QQ 扫码登录，登录后自动刷新…" : "已生成二维码，扫码后点击刷新或重新获取"}</div></div>`
+              ? `<div class="qr-box"><img src="${qrUrl}" alt="QR" /><div class="muted">${state.backendQrPolling ? "等待手机 QQ 扫码确认，登录后自动刷新…" : "已生成二维码，扫码后点击刷新或重新获取"}</div></div>`
               : `<div class="muted">${qqOnline ? `当前在线：${escapeHtml(accountName || String(accountId))}` : "未登录"}</div>`}
           </div>
           <div class="panel">
@@ -211,9 +213,10 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
     </header>
     ${backendSection}
     <section class="section">
+      ${upgrading ? `<div class="notice-bar info" style="margin:0 0 10px"><span style="display:inline-flex;align-items:center;gap:8px"><span class="spin"></span>正在下载、校验并替换 qqnt_onebot，完成后自动重启实例…</span></div>` : ""}
       <div class="actions" style="justify-content:flex-end">
-        ${svc.has_backend && svc.subos_name ? `<button type="button" class="btn btn-ghost btn-sm" id="sd-upgrade-runtime-btn" ${busy ? "disabled" : ""}>升级运行副本</button>` : ""}
-        <button type="button" class="btn btn-danger btn-sm" id="sd-delete-btn">移除登记</button>
+        ${svc.has_backend && svc.subos_name ? `<button type="button" class="btn btn-ghost btn-sm" id="sd-upgrade-runtime-btn" ${busy || upgrading ? "disabled" : ""}>${upgrading ? `<span class="spin"></span><span>升级中…</span>` : "升级运行副本"}</button>` : ""}
+        <button type="button" class="btn btn-danger btn-sm" id="sd-delete-btn" ${upgrading ? "disabled" : ""}>移除登记</button>
       </div>
     </section>
   `;
@@ -261,11 +264,13 @@ export function bindServiceDetailView(
     let target = "";
     if (val.startsWith("native:")) { mode = "native"; target = val.slice(7); }
     else if (val.startsWith("channel:")) { mode = "channel"; target = val.slice(8); }
+    const existingSvc = state.services.find((s) => s.id === serviceId);
+    const fallbackPort = existingSvc?.reverse_ws_port || 8301;
     void noemaApi
       .setServiceBinding(serviceId, {
         mode,
         target,
-        reverse_ws_port: Number(fd.get("reverse_ws_port") ?? 8301) || 8301,
+        reverse_ws_port: Number(fd.get("reverse_ws_port") ?? fallbackPort) || fallbackPort,
         endpoint: String(fd.get("endpoint") ?? "").trim(),
         restart: fd.get("restart") === "on",
       })
@@ -370,16 +375,16 @@ export function bindServiceDetailView(
 
   root.querySelector<HTMLButtonElement>("#sd-upgrade-runtime-btn")?.addEventListener("click", () => {
     if (!window.confirm(`从 DeepSukiQQNT 最新 Release 下载并校验替换「${serviceId}」的运行副本 qqnt_onebot（不改动 data/ 和登录态，自动备份旧版并重启实例），继续吗？`)) return;
-    state.serviceBusyId = serviceId;
+    state.runtimeUpgradeBusyId = serviceId;
     cb.onRerender();
     void noemaApi
       .upgradeServiceRuntime(serviceId, { restart: true })
       .then((res) => {
-        state.serviceBusyId = null;
+        state.runtimeUpgradeBusyId = null;
         hooks.reloadBackend(true);
         return cb.onMutated(res.detail || `已升级至 v${res.target_version}`);
       })
-      .catch((err) => { state.serviceBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
+      .catch((err) => { state.runtimeUpgradeBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
   });
 
   root.querySelector<HTMLButtonElement>("#sd-delete-btn")?.addEventListener("click", () => {

@@ -23,7 +23,7 @@ function renderServiceRow(state: AppState, svc: ManagedServiceState, busyId: str
   const bindText = isBackend ? bindingLabel(state, svc) : "";
 
   return `
-    <div class="flat-row">
+    <div class="flat-row ${svc.has_backend ? "clickable" : ""}" ${svc.has_backend ? `data-svc-row="${escapeHtml(svc.id)}"` : ""}>
       <div class="row-lead">
         <i class="dot ${dotCls}"></i>
         <div class="row-text col">
@@ -36,8 +36,8 @@ function renderServiceRow(state: AppState, svc: ManagedServiceState, busyId: str
       </div>
       <div class="actions">
         ${svc.has_backend ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-open="${escapeHtml(svc.id)}">管理</button>` : ""}
-        ${!svc.running && svc.can_start ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="start" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? "…" : "启动"}</button>` : ""}
-        ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="restart" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? "…" : "重启"}</button>` : ""}
+        ${!svc.running && svc.can_start ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="start" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? `<span class="spin"></span>` : "启动"}</button>` : ""}
+        ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="restart" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? `<span class="spin"></span>` : "重启"}</button>` : ""}
         ${svc.running && svc.can_stop ? `<button type="button" class="btn btn-danger btn-sm" data-svc-action="stop" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>停止</button>` : ""}
         <button type="button" class="btn btn-ghost btn-sm" data-svc-logs="${escapeHtml(svc.id)}" data-svc-label="${escapeHtml(svc.label)}">日志</button>
         ${svc.admin_url ? externalLinkBtn(svc.admin_url, "面板") : ""}
@@ -73,14 +73,14 @@ export function renderServicesView(state: AppState): string {
             </label>
           </div>
           <div class="fields-2" id="svc-deploy-fields">
-            <label><span>WebUI 端口（0 自动）</span><input name="webui_port" type="number" min="0" max="65535" value="0" /></label>
-            <label><span>反向 WS 端口（原生模式）</span><input name="bind_port" type="number" min="0" max="65535" value="8301" /></label>
+            <label><span>WebUI 端口</span><input name="webui_port" type="number" min="0" max="65535" value="0" /><span class="field-hint">填 0 自动分配空闲本机端口</span></label>
+            <label><span>反向 WS 端口（原生模式）</span><input name="bind_port" type="number" min="0" max="65535" value="8301" /><span class="field-hint">默认对齐 Miyu IM 的 8301</span></label>
           </div>
           <div class="fields-2" id="svc-attach-fields" style="display:none">
             <label><span>WebUI 地址</span><input name="backend_url" placeholder="http://127.0.0.1:6100" /></label>
             <label><span>OneBot WS 地址</span><input name="endpoint_url" placeholder="ws://127.0.0.1:5702" /></label>
-            <label><span>env 文件路径（可选）</span><input name="backend_env_file" placeholder="~/.local/state/noema/subos/qq_alt/env" /></label>
-            <label><span>config.json 路径（可选）</span><input name="backend_config_file" placeholder=".../qqnt/data/config.json" /></label>
+            <label><span>env 文件路径（可选）</span><input name="backend_env_file" placeholder="~/.local/state/noema/subos/qq_alt/env" /><span class="field-hint">留空则无需密码代理或手动登录</span></label>
+            <label><span>config.json 路径（可选）</span><input name="backend_config_file" placeholder=".../qqnt/data/config.json" /><span class="field-hint">填写后可自动同步助手绑定</span></label>
           </div>
           <div class="form-foot">
             <label class="check" style="margin-right:auto"><input type="checkbox" name="start_now" /> 创建后启动</label>
@@ -166,12 +166,12 @@ export function renderServicesView(state: AppState): string {
                       <span class="ellipsis">${escapeHtml(v.label)}</span>
                       ${v.update_available ? `<span class="tag accent">可更新</span>` : ""}
                     </div>
-                    <span class="row-sub tnum ellipsis" ${v.error ? `style="color:var(--err)"` : ""}>${escapeHtml(sub)}</span>
+                    <span class="row-sub tnum ellipsis" ${v.error ? `style="color:var(--err)"` : ""}>${escapeHtml(busy ? "正在下载并执行更新，完成后自动重启相关服务…" : sub)}</span>
                   </div>
                 </div>
                 <div class="actions">
                   ${v.can_auto_update && (v.update_available || !v.installed)
-                    ? `<button type="button" class="btn btn-sm" data-version-update="${escapeHtml(v.id)}" ${busy ? "disabled" : ""}>${busy ? "更新中…" : (v.installed ? "更新" : "安装")}</button>`
+                    ? `<button type="button" class="btn btn-sm" data-version-update="${escapeHtml(v.id)}" ${busy ? "disabled" : ""}>${busy ? `<span class="spin"></span><span>更新中…</span>` : (v.installed ? "更新" : "安装")}</button>`
                     : ""}
                   ${v.id === "miyu" && v.installed && v.can_auto_update
                     ? `<button type="button" class="btn btn-ghost btn-sm" data-version-update="miyu" data-upgrade-core="0" data-upgrade-plugins="1" ${busy ? "disabled" : ""}>更新插件</button>`
@@ -219,7 +219,13 @@ export function renderServicesView(state: AppState): string {
   `;
 }
 
-export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb, onCheckVersions?: (refresh: boolean) => void): void {
+export function bindServicesView(
+  root: HTMLElement,
+  state: AppState,
+  cb: ViewCb,
+  onCheckVersions?: (refresh: boolean) => void,
+  onAfterServiceAction?: (id: string, action: "start" | "stop" | "restart") => void,
+): void {
   const scrollToLog = () => {
     window.requestAnimationFrame(() => {
       root.querySelector("#svc-log-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -336,11 +342,22 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb,
       .catch((err) => cb.onError(errorMessage(err)));
   });
 
+  root.querySelectorAll<HTMLElement>("[data-svc-row]").forEach((row) => {
+    row.addEventListener("click", (ev) => {
+      const target = ev.target as HTMLElement;
+      if (target.closest("button, a, input, select")) return;
+      navigate({ name: "service", id: row.dataset.svcRow! });
+    });
+  });
   root.querySelectorAll<HTMLButtonElement>("[data-svc-open]").forEach((btn) => {
-    btn.addEventListener("click", () => navigate({ name: "service", id: btn.dataset.svcOpen! }));
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      navigate({ name: "service", id: btn.dataset.svcOpen! });
+    });
   });
   root.querySelectorAll<HTMLButtonElement>("[data-svc-action]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       const id = btn.dataset.svcId!;
       const action = btn.dataset.svcAction as "start" | "stop" | "restart";
       const label = action === "start" ? "启动" : action === "stop" ? "停止" : "重启";
@@ -348,12 +365,17 @@ export function bindServicesView(root: HTMLElement, state: AppState, cb: ViewCb,
       cb.onRerender();
       void noemaApi
         .serviceAction(id, action)
-        .then(() => { state.serviceBusyId = null; return cb.onMutated(`${id} 已${label}`); })
+        .then(() => {
+          state.serviceBusyId = null;
+          onAfterServiceAction?.(id, action);
+          return cb.onMutated(`${id} 已${label}`);
+        })
         .catch((err) => { state.serviceBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
     });
   });
   root.querySelectorAll<HTMLButtonElement>("[data-svc-logs]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
       const id = btn.dataset.svcLogs!;
       void noemaApi
         .serviceLogs(id, 100)

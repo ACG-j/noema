@@ -23,3 +23,4 @@ noema doctor --json
 
 - `noema init` -- Create the default user config file.
 - `noema service` -- Start, stop, or inspect managed services.
+- `noema update` -- Check or update noema, miyu, and deepsuki.

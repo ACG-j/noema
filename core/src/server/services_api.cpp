@@ -16,6 +16,7 @@ HttpResponseData make_error_response(
     std::string_view message = {},
     std::string_view request_id = {});
 std::string tail_text_file(const std::filesystem::path& path, std::size_t max_lines);
+std::optional<std::uint16_t> extract_url_port(std::string_view url);
 
 struct PeerStatusFile {
     std::optional<bool> connected{};
@@ -151,6 +152,41 @@ noema::process::RunSpec build_service_run_spec(
     return noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(cfg.subos_name, cfg.command, args));
 }
 
+std::uint16_t read_reverse_ws_port(const noema::model::ManagedServiceConfig& cfg) {
+    if (cfg.backend_config_file.empty()) return 0;
+    auto path = expand_home_path(cfg.backend_config_file);
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) return 0;
+    std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    glz::generic doc{};
+    if (glz::read_json(doc, raw) || !doc.is_object()) return 0;
+    auto& root = doc.get_object();
+    auto ob_it = root.find("onebot");
+    if (ob_it == root.end() || !ob_it->second.is_object()) return 0;
+    auto& onebot = ob_it->second.get_object();
+    auto ep_it = onebot.find("endpoints");
+    if (ep_it == onebot.end() || !ep_it->second.is_array()) return 0;
+    std::uint16_t fallback = 0;
+    for (const auto& item : ep_it->second.get_array()) {
+        if (!item.is_object()) continue;
+        const auto& ep = item.get_object();
+        auto type_it = ep.find("type");
+        if (type_it == ep.end() || !type_it->second.is_string() || type_it->second.get_string() != "reverse_ws") {
+            continue;
+        }
+        auto url_it = ep.find("url");
+        if (url_it == ep.end() || !url_it->second.is_string()) continue;
+        auto port = detail::extract_url_port(url_it->second.get_string());
+        if (!port) continue;
+        auto en_it = ep.find("enabled");
+        if (en_it != ep.end() && en_it->second.is_boolean() && en_it->second.get_boolean()) {
+            return *port;
+        }
+        if (fallback == 0) fallback = *port;
+    }
+    return fallback;
+}
+
 noema::model::ManagedServiceState probe_service(const noema::model::ManagedServiceConfig& cfg) {
     noema::model::ManagedServiceState st{
         .id = cfg.id,
@@ -168,6 +204,7 @@ noema::model::ManagedServiceState probe_service(const noema::model::ManagedServi
         .bound_target = cfg.bound_target,
         .bound_channel_id = cfg.bound_channel_id,
         .has_config_file = !cfg.backend_config_file.empty(),
+        .reverse_ws_port = read_reverse_ws_port(cfg),
         .note = cfg.note,
     };
 

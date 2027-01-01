@@ -13,7 +13,7 @@ Alias: `svc`. Manage configured backend services via the local REST control hand
 - `start <id>` -- Start a managed service.
 - `stop <id>` -- Stop a managed service.
 - `restart <id>` -- Restart a managed service.
-- `logs <id>` -- Tail logs; accepts `--lines <n>` (`-n`, default `80`).
+- `logs <id>` -- Tail logs; accepts `--lines <n>` (`-n`, default `80`) and `--follow` (`-f`).
 - `bind <id>` (level: more) -- Bind service to `native`, `channel`, or `none`:
   - `--mode <native|channel|none>` -- Binding mode.
   - `--target <agent_id>` -- Target agent id.
@@ -27,6 +27,7 @@ Alias: `svc`. Manage configured backend services via the local REST control hand
 noema service list
 noema service restart qq_deepsuki
 noema service logs qq_deepsuki --lines 120
+noema service logs qq_deepsuki --follow
 noema service bind qq_deepsuki --mode native --target miyu_im --port 8301 --restart
 ```
 
