@@ -7,6 +7,7 @@ import noema.subos;
 
 namespace noema::server::detail {
 
+std::string json_escape_safe(std::string_view raw);
 std::string trim_pv(std::string_view s);
 std::filesystem::path expand_home_pv(std::string_view raw);
 std::string find_host_binary(std::string_view name);
@@ -14,19 +15,7 @@ bool subos_exists(std::string_view name);
 noema::model::SetupSubosPrereqProbe probe_subos_prereq();
 
 std::string sb_json_escape(std::string_view text) {
-    std::string out;
-    out.reserve(text.size() + 8);
-    for (char c : text) {
-        switch (c) {
-            case '"': out.append("\\\""); break;
-            case '\\': out.append("\\\\"); break;
-            case '\n': out.append("\\n"); break;
-            case '\r': out.append("\\r"); break;
-            case '\t': out.append("\\t"); break;
-            default: out.push_back(c); break;
-        }
-    }
-    return out;
+    return json_escape_safe(text);
 }
 
 std::optional<std::uint16_t> extract_url_port(std::string_view url) {

@@ -217,6 +217,16 @@ int cmd_serve(const ParsedArgs& parsed) {
         },
     };
     noema::server::ControlServer server{cfg, router};
+    server.set_stderr_logging(true);
+    std::filesystem::path log_file;
+    if (!cfg.log_file.empty()) {
+        log_file = noema::model::expand_home_path(cfg.log_file);
+    } else if (!cfg_path.empty() && cfg_path.filename() != "noema.example.json") {
+        log_file = noema::model::default_user_state_dir() / "noema.log";
+    }
+    if (!log_file.empty()) {
+        server.attach_log_file(log_file);
+    }
     if (!cfg_path.empty() && cfg_path.filename() != "noema.example.json") server.set_config_path(cfg_path);
 
     dispatcher.set_on_complete([&server](noema::runtime::DispatchResult res) {
@@ -260,9 +270,14 @@ int cmd_serve(const ParsedArgs& parsed) {
     std::string cfg_label = cfg_path.empty() ? "defaults" : cfg_path.string();
     server.log("info", "server",
                "listening on " + cfg.listen_host + ":" + std::to_string(*port) +
-                   " (" + std::to_string(*started) + " channel(s), config=" + cfg_label + ")");
-    std::println("[noema] listening on http://{}:{} (config: {}, {} channel(s))",
+                   " (" + std::to_string(*started) + " channel(s), config=" + cfg_label +
+                   (log_file.empty() ? std::string{} : (", log=" + log_file.string())) + ")");
+    std::println(std::cout, "[noema] listening on http://{}:{} (config: {}, {} channel(s))",
                  cfg.listen_host, *port, cfg_label, *started);
+    if (!log_file.empty()) {
+        std::println(std::cout, "[noema] log file: {}", log_file.string());
+    }
+    std::cout << std::flush;
 
     boost::asio::signal_set signals{io};
     boost::system::error_code sig_ec;

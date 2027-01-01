@@ -8,6 +8,12 @@ import mcpplibs.mwrap.glaze;
 
 namespace noema::server::detail {
 
+HttpResponseData make_error_response(
+    unsigned int status,
+    std::string_view code,
+    std::string_view message = {},
+    std::string_view request_id = {});
+
 struct WebuiLoginRequest {
     std::string password{};
 };
@@ -28,10 +34,20 @@ using tcp = net::ip::tcp;
 
 namespace {
 
-struct CachedSession {
-    std::string cookie{};
-    std::string csrf{};
+struct LoginFailure {
+    bool unreachable{false};
+    std::string message{};
 };
+
+std::string clean_transport_error(std::string_view raw) {
+    if (auto idx = raw.find(" [system:"); idx != std::string_view::npos) {
+        return std::string{raw.substr(0, idx)};
+    }
+    if (auto idx = raw.find(" [boost."); idx != std::string_view::npos) {
+        return std::string{raw.substr(0, idx)};
+    }
+    return std::string{raw};
+}
 
 struct ParsedHttpUrl {
     std::string host{};
@@ -46,33 +62,8 @@ struct UpstreamHttpReply {
     std::vector<std::string> set_cookies{};
 };
 
-std::string json_escape_bp(std::string_view text) {
-    std::string out;
-    out.reserve(text.size() + 8);
-    for (char c : text) {
-        switch (c) {
-            case '"': out.append("\\\""); break;
-            case '\\': out.append("\\\\"); break;
-            case '\n': out.append("\\n"); break;
-            case '\r': out.append("\\r"); break;
-            case '\t': out.append("\\t"); break;
-            default: out.push_back(c); break;
-        }
-    }
-    return out;
-}
-
 HttpResponseData bp_error(unsigned int status, std::string_view code, std::string_view message = {}) {
-    std::string body = R"({"error":")" + json_escape_bp(code) + "\"";
-    if (!message.empty()) {
-        body += R"(,"message":")" + json_escape_bp(message) + "\"";
-    }
-    body += "}";
-    return HttpResponseData{
-        .status = status,
-        .content_type = "application/json; charset=utf-8",
-        .body = std::move(body),
-    };
+    return detail::make_error_response(status, code, message);
 }
 
 std::filesystem::path expand_home_bp(std::string_view raw) {
@@ -136,6 +127,11 @@ std::expected<std::string, std::string> read_env_key(const std::string& raw_path
     return std::unexpected(std::string{"missing key "} + std::string{key} + " in backend_env_file");
 }
 
+struct CachedSession {
+    std::string cookie{};
+    std::string csrf{};
+};
+
 std::expected<UpstreamHttpReply, std::string> perform_http(
     const ParsedHttpUrl& url,
     http::verb method,
@@ -194,33 +190,36 @@ std::expected<UpstreamHttpReply, std::string> perform_http(
         }
         return out;
     } catch (const std::exception& ex) {
-        return std::unexpected(std::string{"backend request failed: "} + ex.what());
+        return std::unexpected("backend request failed: " + clean_transport_error(ex.what()));
     }
 }
 
-std::expected<CachedSession, std::string> login_onebot_webui(
+std::expected<CachedSession, LoginFailure> login_onebot_webui(
     const ParsedHttpUrl& url,
     const noema::model::ManagedServiceConfig& svc) {
     auto pw = read_env_key(svc.backend_env_file, "DEEPSUKI_WEBUI_PASSWORD");
     if (!pw) {
-        return std::unexpected(pw.error());
+        return std::unexpected(LoginFailure{.unreachable = false, .message = pw.error()});
     }
     detail::WebuiLoginRequest payload{.password = *pw};
     std::string encoded;
     if (auto err = glz::write_json(payload, encoded); err) {
-        return std::unexpected("failed to encode login request");
+        return std::unexpected(LoginFailure{.unreachable = false, .message = "failed to encode login request"});
     }
     auto res = perform_http(url, http::verb::post, "/api/login", encoded, {}, {});
     if (!res) {
-        return std::unexpected(res.error());
+        return std::unexpected(LoginFailure{.unreachable = true, .message = res.error()});
     }
     if (res->status != 200) {
-        return std::unexpected("backend login rejected (HTTP " + std::to_string(res->status) + ")");
+        return std::unexpected(LoginFailure{
+            .unreachable = false,
+            .message = "backend login rejected (HTTP " + std::to_string(res->status) + ")",
+        });
     }
     detail::WebuiLoginResponse parsed{};
     constexpr auto kOpts = glz::opts{.error_on_unknown_keys = false};
     if (glz::read<kOpts>(parsed, res->body) || !parsed.authenticated) {
-        return std::unexpected("backend login response invalid");
+        return std::unexpected(LoginFailure{.unreachable = false, .message = "backend login response invalid"});
     }
     std::string cookie_header;
     for (const auto& c : res->set_cookies) {
@@ -228,7 +227,7 @@ std::expected<CachedSession, std::string> login_onebot_webui(
         cookie_header.append(c);
     }
     if (cookie_header.empty()) {
-        return std::unexpected("backend login returned no session cookie");
+        return std::unexpected(LoginFailure{.unreachable = false, .message = "backend login returned no session cookie"});
     }
     return CachedSession{
         .cookie = std::move(cookie_header),
@@ -257,9 +256,21 @@ public:
         sessions_.erase(service_id);
     }
 
+    bool should_log_error(const std::string& key) {
+        auto now = std::chrono::steady_clock::now();
+        std::scoped_lock lock{mutex_};
+        auto it = error_logged_at_.find(key);
+        if (it != error_logged_at_.end() && (now - it->second) < std::chrono::seconds{15}) {
+            return false;
+        }
+        error_logged_at_[key] = now;
+        return true;
+    }
+
 private:
     mutable std::mutex mutex_{};
     std::unordered_map<std::string, CachedSession> sessions_{};
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> error_logged_at_{};
 };
 
 namespace detail {
@@ -323,7 +334,12 @@ HttpResponseData ControlServer::handle_service_backend(
     if (!cached) {
         auto logged_in = login_onebot_webui(*url, svc);
         if (!logged_in) {
-            return bp_error(502, "backend_auth_failed", logged_in.error());
+            std::string code = logged_in.error().unreachable ? "backend_unreachable" : "backend_auth_failed";
+            std::string log_key = svc.id + (logged_in.error().unreachable ? ":unreachable" : ":auth");
+            if (backend_sessions_->should_log_error(log_key)) {
+                log("warn", "backend", svc.id + " " + code + " (" + svc.backend_url + "): " + logged_in.error().message);
+            }
+            return bp_error(502, code, logged_in.error().message);
         }
         backend_sessions_->put(svc.id, *logged_in);
         cached = std::move(*logged_in);
@@ -334,12 +350,20 @@ HttpResponseData ControlServer::handle_service_backend(
         backend_sessions_->erase(svc.id);
         auto logged_in = login_onebot_webui(*url, svc);
         if (!logged_in) {
-            return bp_error(502, "backend_auth_failed", logged_in.error());
+            std::string code = logged_in.error().unreachable ? "backend_unreachable" : "backend_auth_failed";
+            std::string log_key = svc.id + (logged_in.error().unreachable ? ":unreachable" : ":reauth");
+            if (backend_sessions_->should_log_error(log_key)) {
+                log("warn", "backend", svc.id + " " + code + " (" + svc.backend_url + "): " + logged_in.error().message);
+            }
+            return bp_error(502, code, logged_in.error().message);
         }
         backend_sessions_->put(svc.id, *logged_in);
         reply = perform_http(*url, verb, upstream_path, request.body, logged_in->cookie, logged_in->csrf);
     }
     if (!reply) {
+        if (backend_sessions_->should_log_error(svc.id + ":unreachable")) {
+            log("warn", "backend", svc.id + " unreachable (" + svc.backend_url + upstream_path + "): " + reply.error());
+        }
         return bp_error(502, "backend_unreachable", reply.error());
     }
 

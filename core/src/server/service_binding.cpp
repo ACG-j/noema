@@ -8,6 +8,13 @@ import mcpplibs.mwrap.glaze;
 
 namespace noema::server::detail {
 
+std::string json_escape_safe(std::string_view raw);
+HttpResponseData make_json_response(unsigned int status, std::string body);
+HttpResponseData make_error_response(
+    unsigned int status,
+    std::string_view code,
+    std::string_view message = {},
+    std::string_view request_id = {});
 std::filesystem::path expand_home_pv(std::string_view raw);
 std::string trim_pv(std::string_view s);
 std::string find_host_binary(std::string_view name);
@@ -33,20 +40,11 @@ namespace noema::server {
 namespace {
 
 HttpResponseData sb_json(unsigned int status, std::string body) {
-    return HttpResponseData{
-        .status = status,
-        .content_type = "application/json; charset=utf-8",
-        .body = std::move(body),
-    };
+    return detail::make_json_response(status, std::move(body));
 }
 
 HttpResponseData sb_error(unsigned int status, std::string_view code, std::string_view message = {}) {
-    std::string body = R"({"error":")" + detail::sb_json_escape(code) + "\"";
-    if (!message.empty()) {
-        body += R"(,"message":")" + detail::sb_json_escape(message) + "\"";
-    }
-    body += "}";
-    return sb_json(status, std::move(body));
+    return detail::make_error_response(status, code, message);
 }
 
 bool is_safe_service_id(std::string_view id) {
@@ -194,7 +192,10 @@ HttpResponseData ControlServer::handle_create_service(const HttpRequestData& req
     } else if (req->mode == "deploy") {
         if (req->onebot_port == 0) req->onebot_port = detail::pick_free_onebot_port(cfg_copy);
         auto built = detail::provision_deepsuki_instance(*req, cfg_copy);
-        if (!built) return sb_error(500, "provision_failed", built.error());
+        if (!built) {
+            log("error", "service", "provision failed for " + req->id + ": " + built.error());
+            return sb_error(500, "provision_failed", built.error());
+        }
         svc = std::move(*built);
     } else {
         return sb_error(400, "invalid_mode", "mode must be deploy or attach");

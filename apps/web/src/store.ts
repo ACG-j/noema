@@ -68,16 +68,22 @@ export interface AppState {
   backendForService: string | null;
   backendLoading: boolean;
   backendError: string;
+  backendWarning: string;
   backendStatus: BackendStatus | null;
   backendContacts: BackendContacts | null;
   backendQsign: BackendQsignStatus | null;
   backendLogsText: string;
   backendQrUrl: string;
+  backendQrLoading: boolean;
+  backendQrPolling: boolean;
   backendContactQuery: string;
   backendContactTab: "friends" | "groups";
   wsConnected: boolean;
   connError: string | null;
+  refreshWarnings: string[];
+  clientErrors: string[];
   authRequired: boolean;
+  tokenError: string;
   showTokenModal: boolean;
   showCreateModal: boolean;
   showCreateAgent: boolean;
@@ -85,11 +91,13 @@ export interface AppState {
   notice: { kind: "ok" | "err"; text: string } | null;
   logMode: "activity" | "raw";
   logLevel: string;
+  logSource: string;
   logQuery: string;
   logPaused: boolean;
   personaLoadedFor: string | null;
   personaPath: string;
   personaContent: string;
+  personaError: string;
   personaLoading: boolean;
   chatByAgent: Record<string, ChatBubble[]>;
   chatBusy: boolean;
@@ -127,16 +135,22 @@ export function createInitialState(): AppState {
     backendForService: null,
     backendLoading: false,
     backendError: "",
+    backendWarning: "",
     backendStatus: null,
     backendContacts: null,
     backendQsign: null,
     backendLogsText: "",
     backendQrUrl: "",
+    backendQrLoading: false,
+    backendQrPolling: false,
     backendContactQuery: "",
     backendContactTab: "friends",
     wsConnected: false,
     connError: null,
+    refreshWarnings: [],
+    clientErrors: [],
     authRequired: false,
+    tokenError: "",
     showTokenModal: false,
     showCreateModal: false,
     showCreateAgent: false,
@@ -144,11 +158,13 @@ export function createInitialState(): AppState {
     notice: null,
     logMode: "activity",
     logLevel: "all",
+    logSource: "all",
     logQuery: "",
     logPaused: false,
     personaLoadedFor: null,
     personaPath: "",
     personaContent: "",
+    personaError: "",
     personaLoading: false,
     chatByAgent: {},
     chatBusy: false,

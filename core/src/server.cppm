@@ -20,6 +20,7 @@ struct HttpResponseData {
     std::string content_type{"application/json; charset=utf-8"};
     std::string body{};
     std::optional<std::string> allow_origin{};
+    std::string request_id{};
 };
 
 struct RouteMatch {
@@ -36,7 +37,9 @@ public:
     [[nodiscard]] std::vector<noema::model::LogEntry> list(
         std::uint64_t after_seq = 0,
         std::size_t limit = 100,
-        std::string_view level = {}) const;
+        std::string_view level = {},
+        std::string_view source = {},
+        std::string_view query = {}) const;
     void clear();
     [[nodiscard]] std::size_t size() const noexcept;
     [[nodiscard]] std::size_t capacity() const noexcept { return capacity_; }
@@ -76,6 +79,8 @@ public:
     ControlServer& operator=(const ControlServer&) = delete;
 
     void set_config_path(std::filesystem::path path);
+    void attach_log_file(std::filesystem::path path, std::size_t max_bytes = 2 * 1024 * 1024);
+    void set_stderr_logging(bool enabled) noexcept;
     void set_runtime_hooks(RuntimeHooks hooks);
 
     void log(std::string level, std::string source, std::string message);
@@ -109,6 +114,7 @@ private:
     HttpResponseData handle_agents(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_sessions(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_logs(const HttpRequestData& request, const RouteMatch& match);
+    HttpResponseData handle_diagnostics(const HttpRequestData& request);
     HttpResponseData handle_settings(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_services(const HttpRequestData& request, const RouteMatch& match);
     HttpResponseData handle_create_service(const HttpRequestData& request);
@@ -134,6 +140,10 @@ private:
     std::filesystem::path config_path_{};
     RuntimeHooks hooks_{};
     LogBuffer logs_{500};
+    std::mutex log_sink_mutex_{};
+    std::filesystem::path log_file_path_{};
+    std::size_t log_max_bytes_{2 * 1024 * 1024};
+    bool stderr_logging_{false};
     std::int64_t started_at_ms_{0};
     std::atomic<std::uint64_t> stat_received_{0};
     std::atomic<std::uint64_t> stat_replied_{0};

@@ -8,6 +8,12 @@ import mcpplibs.mwrap.glaze;
 
 namespace noema::server::detail {
 
+HttpResponseData make_json_response(unsigned int status, std::string body);
+HttpResponseData make_error_response(
+    unsigned int status,
+    std::string_view code,
+    std::string_view message = {},
+    std::string_view request_id = {});
 std::string trim_pv(std::string_view s);
 std::filesystem::path expand_home_pv(std::string_view raw);
 std::string find_host_binary(std::string_view name);
@@ -33,37 +39,12 @@ constexpr std::string_view kMiyuInstallScript =
     "curl -fsSL https://shorin.xyz/miyusetup -o \"$tmp\" || exit $?; "
     "sh \"$tmp\" --home";
 
-std::string json_escape_pa(std::string_view text) {
-    std::string out;
-    out.reserve(text.size() + 8);
-    for (char c : text) {
-        switch (c) {
-            case '"': out.append("\\\""); break;
-            case '\\': out.append("\\\\"); break;
-            case '\n': out.append("\\n"); break;
-            case '\r': out.append("\\r"); break;
-            case '\t': out.append("\\t"); break;
-            default: out.push_back(c); break;
-        }
-    }
-    return out;
-}
-
 HttpResponseData pa_json(unsigned int status, std::string body) {
-    return HttpResponseData{
-        .status = status,
-        .content_type = "application/json; charset=utf-8",
-        .body = std::move(body),
-    };
+    return detail::make_json_response(status, std::move(body));
 }
 
 HttpResponseData pa_error(unsigned int status, std::string_view code, std::string_view message = {}) {
-    std::string body = R"({"error":")" + json_escape_pa(code) + "\"";
-    if (!message.empty()) {
-        body += R"(,"message":")" + json_escape_pa(message) + "\"";
-    }
-    body += "}";
-    return pa_json(status, std::move(body));
+    return detail::make_error_response(status, code, message);
 }
 
 noema::process::RunSpec maybe_subos(
@@ -206,10 +187,13 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
         }
         auto res = noema::process::run_capture(spec);
         if (!res) {
+            log("error", "setup", "miyu pkg install im failed: " + res.error());
             return pa_error(500, "install_im_failed", res.error());
         }
         if (res->exit_code != 0) {
-            return pa_error(500, "install_im_failed", detail::trim_pv(res->stderr_text.empty() ? res->stdout_text : res->stderr_text));
+            auto err = detail::trim_pv(res->stderr_text.empty() ? res->stdout_text : res->stderr_text);
+            log("error", "setup", "miyu pkg install im exited " + std::to_string(res->exit_code) + ": " + err);
+            return pa_error(500, "install_im_failed", err);
         }
         log("info", "setup", "miyu pkg install im succeeded");
         return pa_json(200, R"({"ok":true,"plugin":"im"})");
