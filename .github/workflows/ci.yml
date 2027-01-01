@@ -72,36 +72,10 @@ jobs:
           retention-days: 1
 
   core:
-    name: Core build & tests (Linux x86_64)
+    name: Core build, tests & E2E (Linux x86_64)
+    needs: [web]
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: mcpp-community/setup-mcpp@v1
-        with:
-          mirror: GLOBAL
-          cache: true
-
-      - name: Build core and CLI
-        run: mcpp build
-
-      - name: Run unit and integration tests
-        run: mcpp test
-
-      - name: Upload Linux core binary
-        uses: actions/upload-artifact@v7
-        with:
-          name: noema-linux-x86_64
-          path: target/x86_64-linux-gnu/dev/bin/noema
-          if-no-files-found: error
-          retention-days: 1
-
-  e2e:
-    name: E2E (API + Chromium WebUI)
-    needs: [web, core]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -115,24 +89,28 @@ jobs:
           name: web-dist
           path: apps/web/dist
 
-      - name: Download Linux core binary
-        uses: actions/download-artifact@v8
+      - uses: mcpp-community/setup-mcpp@v1
         with:
-          name: noema-linux-x86_64
-          path: bin
+          mirror: GLOBAL
+          cache: true
+
+      - name: Build core and CLI
+        run: mcpp build
+
+      - name: Run unit and integration tests
+        run: mcpp test
 
       - name: Run first-install & API E2E suite
         run: |
-          chmod +x bin/noema
           python3 scripts/verify_first_install.py \
-            --binary bin/noema \
+            --binary target/x86_64-linux-gnu/dev/bin/noema \
             --web-dist apps/web/dist \
             --run-api-e2e
 
       - name: Run headless Chromium browser E2E suite
         run: |
           node tests/e2e/e2e_browser.mjs \
-            --binary bin/noema \
+            --binary target/x86_64-linux-gnu/dev/bin/noema \
             --web-dist apps/web/dist
 
   openkal:
@@ -269,14 +247,19 @@ jobs:
           urllib.request.urlretrieve(url, zip_path)
           with zipfile.ZipFile(zip_path) as zf:
               zf.extractall(out_dir)
-          bin_path = out_dir / rel
+              names = zf.namelist()
+          bin_path = out_dir / f"okrun-{ver}-{plat}-{arch}" / rel
+          if not bin_path.is_file():
+              raise FileNotFoundError(
+                  f"expected okrun binary not found: {bin_path} (entries: {names})"
+              )
           if plat != "windows":
               bin_path.chmod(bin_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
           print(f"Ready: {bin_path}")
           PY
           okb_file="$(ls -1 okb-artifact/noema-*.okb | head -n 1)"
           "$py" scripts/verify_first_install.py \
-            --okrun "okrun-dist/${MATRIX_OKRUN_BIN}" \
+            --okrun "okrun-dist/okrun-${OKRUN_VERSION}-${MATRIX_PLATFORM}-${MATRIX_ARCH}/${MATRIX_OKRUN_BIN}" \
             --okb "$okb_file" \
             --web-dist apps/web/dist \
             --run-api-e2e
