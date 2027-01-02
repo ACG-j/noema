@@ -327,8 +327,8 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         .unit = ds_unit_ok ? "noema-qq-deepsuki.service" : "",
                         .subos_name = subos_ok ? "noema-qq-deepsuki" : "",
                         .admin_url = has_webui ? "http://127.0.0.1:6099" : "",
-                        .backend_kind = (has_webui && has_env) ? "onebot_webui" : "",
-                        .backend_url = (has_webui && has_env) ? "http://127.0.0.1:6099" : "",
+                        .backend_kind = has_env ? (has_webui ? "onebot_webui" : "onebot_management") : "",
+                        .backend_url = has_env ? (has_webui ? "http://127.0.0.1:6099" : "http://127.0.0.1:6098") : "",
                         .backend_env_file = has_env ? env_path : "",
                         .backend_config_file = has_cfg ? cfg_path : "",
                         .bound_mode = apply_req.default_agent == "miyu" ? "native" : "channel",
@@ -336,6 +336,10 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         .note = has_webui ? "默认 QQ 协议端（SubOS 隔离）" : "默认 QQ 协议端（standalone）",
                     });
                 } else {
+                    if (existing_it->backend_kind.empty() && has_env) {
+                        existing_it->backend_kind = "onebot_management";
+                        existing_it->backend_url = "http://127.0.0.1:6098";
+                    }
                     if (existing_it->backend_config_file.empty() && has_cfg) existing_it->backend_config_file = cfg_path;
                     if (existing_it->kind != "systemd_user" && ds_unit_ok) { existing_it->kind = "systemd_user"; existing_it->unit = "noema-qq-deepsuki.service"; }
                     if (existing_it->bound_mode.empty()) {

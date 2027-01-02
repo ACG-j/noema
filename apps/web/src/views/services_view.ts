@@ -22,9 +22,8 @@ function renderServiceRow(state: AppState, svc: ManagedServiceState, busyId: str
   const isBackend = svc.role === "channel" || svc.has_backend;
   const bindText = isBackend ? bindingLabel(state, svc) : "";
 
-  const canManage = svc.has_backend || (svc.role === "channel" && svc.has_config_file);
   return `
-    <div class="flat-row ${canManage ? "clickable" : ""}" ${canManage ? `data-svc-row="${escapeHtml(svc.id)}"` : ""}>
+    <div class="flat-row ${svc.has_backend ? "clickable" : ""}" ${svc.has_backend ? `data-svc-row="${escapeHtml(svc.id)}"` : ""}>
       <div class="row-lead">
         <i class="dot ${dotCls}"></i>
         <div class="row-text col">
@@ -36,7 +35,7 @@ function renderServiceRow(state: AppState, svc: ManagedServiceState, busyId: str
         </div>
       </div>
       <div class="actions">
-        ${canManage ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-open="${escapeHtml(svc.id)}">${svc.has_backend ? "管理" : "扫码/管理"}</button>` : ""}
+        ${svc.has_backend ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-open="${escapeHtml(svc.id)}">管理</button>` : ""}
         ${!svc.running && svc.can_start ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="start" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? `<span class="spin"></span>` : "启动"}</button>` : ""}
         ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="restart" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? `<span class="spin"></span>` : "重启"}</button>` : ""}
         ${svc.running && svc.can_stop ? `<button type="button" class="btn btn-danger btn-sm" data-svc-action="stop" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>停止</button>` : ""}
