@@ -192,6 +192,7 @@ noema::model::SetupSubosPrereqProbe probe_subos_prereq() {
         };
         out.missing_hint = "缺少 " + join(missing, "、") +
                            "（Ubuntu/Debian: sudo apt install " + join(apt_pkgs, " ") +
+                           "；Fedora/RHEL: sudo dnf install " + join(apt_pkgs, " ") +
                            "；Arch: sudo pacman -S " + join(pac_pkgs, " ") + "）";
     }
     return out;
@@ -398,3 +399,35 @@ noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config
 }
 
 }  // namespace noema::server::detail
+
+namespace noema::server {
+
+std::vector<std::string> detect_host_ca_mounts(const std::filesystem::path& root) {
+    std::vector<std::string> args;
+    // Arch/Debian/Ubuntu store extracted bundles under /etc/ca-certificates;
+    // Fedora/RHEL/Rocky/Alma use /etc/pki/ca-trust.
+    for (std::string_view rel : {"etc/ca-certificates", "etc/pki/ca-trust"}) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(root / rel, ec)) {
+            std::string abs = "/" + std::string{rel};
+            args.emplace_back("--mount");
+            args.emplace_back(abs + ":" + abs + ":ro");
+        }
+    }
+    return args;
+}
+
+std::string format_subos_net_error(std::string_view raw_err) {
+    bool is_pasta_perm =
+        raw_err.find("netns dir open: Permission denied") != std::string_view::npos ||
+        (raw_err.find("pasta") != std::string_view::npos &&
+         raw_err.find("Permission denied") != std::string_view::npos);
+    if (!is_pasta_perm) {
+        return std::string{raw_err};
+    }
+    return std::string{raw_err} +
+           "（检测到 pasta 权限被拒，常见于开启 SELinux Enforcing 的 Fedora/RHEL 系统阻止 pasta_t 打开 "
+           "/proc/<pid>/ns；可先切回「本机模式」安装 Miyu，或排查 journalctl -t audit | grep pasta）";
+}
+
+}  // namespace noema::server

@@ -220,8 +220,9 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
         }
         if (res->exit_code != 0) {
             auto err = detail::trim_pv(res->stderr_text.empty() ? res->stdout_text : res->stderr_text);
-            log("error", "setup", "miyu pkg install im exited " + std::to_string(res->exit_code) + ": " + err);
-            return pa_error(500, "install_im_failed", err);
+            auto formatted = subos_name.empty() ? err : format_subos_net_error(err);
+            log("error", "setup", "miyu pkg install im exited " + std::to_string(res->exit_code) + ": " + formatted);
+            return pa_error(500, "install_im_failed", formatted);
         }
         log("info", "setup", "miyu pkg install im succeeded");
         return pa_json(200, R"({"ok":true,"plugin":"im"})");
@@ -365,14 +366,12 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                             "--allow", "host-loopback",
                             "--fetch", "ask",
                         };
-                        std::error_code ca_ec;
-                        if (std::filesystem::is_directory("/etc/ca-certificates", ca_ec)) {
-                            cfg_args.insert(cfg_args.end(), {"--mount", "/etc/ca-certificates:/etc/ca-certificates:ro"});
-                        }
+                        auto ca_mounts = detect_host_ca_mounts();
+                        cfg_args.insert(cfg_args.end(), ca_mounts.begin(), ca_mounts.end());
                         auto cf = noema::process::run_capture({.executable = xlings, .args = std::move(cfg_args)});
                         if (!cf || cf->exit_code != 0) {
                             std::string err = !cf ? cf.error() : detail::trim_pv(cf->stderr_text.empty() ? cf->stdout_text : cf->stderr_text);
-                            return fail("miyu_subos", "配置 noema-miyu 策略失败: " + err);
+                            return fail("miyu_subos", "配置 noema-miyu 策略失败: " + format_subos_net_error(err));
                         }
                         state->push_step("miyu_subos", "ok", "已创建并配置 noema-miyu SubOS");
                     }
@@ -384,7 +383,7 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                             maybe_subos(subos_name, "sh", {"-c", std::string{kMiyuInstallScript}}));
                         if (!inst || inst->exit_code != 0) {
                             std::string err = !inst ? inst.error() : detail::trim_pv(inst->stderr_text.empty() ? inst->stdout_text : inst->stderr_text);
-                            return fail("miyu_install", "SubOS 安装 Miyu 失败: " + err);
+                            return fail("miyu_install", "SubOS 安装 Miyu 失败: " + format_subos_net_error(err));
                         }
                         state->push_step("miyu_install", "ok", "已在 SubOS 内安装 Miyu");
                     }
@@ -466,7 +465,7 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                             maybe_subos(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install --yes im"}));
                         if (!im_inst || im_inst->exit_code != 0) {
                             std::string err = !im_inst ? im_inst.error() : detail::trim_pv(im_inst->stderr_text.empty() ? im_inst->stdout_text : im_inst->stderr_text);
-                            return fail("miyu_im_pkg", "SubOS 内安装 im 插件失败: " + err);
+                            return fail("miyu_im_pkg", "SubOS 内安装 im 插件失败: " + format_subos_net_error(err));
                         }
                         state->push_step("miyu_im_pkg", "ok", "已在 SubOS 内安装 im 插件");
                     } else {

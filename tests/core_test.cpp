@@ -495,3 +495,37 @@ UTest prereq_and_runtime_upgrade_guards{
         expect(eq(req_parsed->version, std::string{"0.4.2"}));
         expect(!req_parsed->restart);
     }};
+
+UTest fedora_subos_compat_helpers{
+    "detect_host_ca_mounts handles Arch/Debian and Fedora/RHEL layouts and format_subos_net_error flags SELinux pasta denial",
+    tag{"server"},
+    [] {
+        namespace fs = std::filesystem;
+        auto tmp = fs::temp_directory_path() / "noema-ca-mounts-test";
+        std::error_code ec;
+        fs::remove_all(tmp, ec);
+
+        fs::create_directories(tmp / "etc" / "pki" / "ca-trust");
+        auto fedora_mounts = noema::server::detect_host_ca_mounts(tmp);
+        expect(eq(fedora_mounts.size(), std::size_t{2}));
+        expect(eq(fedora_mounts[0], std::string{"--mount"}));
+        expect(eq(fedora_mounts[1], std::string{"/etc/pki/ca-trust:/etc/pki/ca-trust:ro"}));
+
+        fs::create_directories(tmp / "etc" / "ca-certificates");
+        auto both_mounts = noema::server::detect_host_ca_mounts(tmp);
+        expect(eq(both_mounts.size(), std::size_t{4}));
+        expect(eq(both_mounts[1], std::string{"/etc/ca-certificates:/etc/ca-certificates:ro"}));
+        expect(eq(both_mounts[3], std::string{"/etc/pki/ca-trust:/etc/pki/ca-trust:ro"}));
+        fs::remove_all(tmp, ec);
+
+        const std::string raw =
+            "[xlings:subos] net=nat: pasta could not set up the network "
+            "(pasta could not join the namespace's network: netns dir open: Permission denied, exiting)";
+        auto formatted = noema::server::format_subos_net_error(raw);
+        expect(formatted.starts_with(raw));
+        expect(formatted.contains("SELinux"));
+        expect(formatted.contains("本机模式"));
+
+        auto plain = noema::server::format_subos_net_error("network timeout");
+        expect(eq(plain, std::string{"network timeout"}));
+    }};
