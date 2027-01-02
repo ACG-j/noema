@@ -195,7 +195,10 @@ std::pair<std::string, std::string> find_miyu_target(const noema::model::AppConf
 std::string read_runtime_deepsuki_version() {
     std::error_code ec;
     auto path = detail::expand_home_pv("~/.miyu/var/lib/im/status.json");
-    if (!std::filesystem::exists(path, ec)) return {};
+    if (!std::filesystem::exists(path, ec)) {
+        path = noema::server::miyu_home_for("noema-miyu") / "var" / "lib" / "im" / "status.json";
+        if (!std::filesystem::exists(path, ec)) return {};
+    }
     std::ifstream ifs(path, std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     detail::ImStatusPeerVersion st{};

@@ -16,6 +16,10 @@ HttpResponseData make_error_response(
     std::string_view message = {},
     std::string_view request_id = {});
 std::filesystem::path expand_home_pv(std::string_view raw);
+noema::process::RunSpec subos_exec_adaptive_spec(
+    std::string_view subos_name,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args);
 std::string trim_pv(std::string_view s);
 std::string find_host_binary(std::string_view name);
 bool parse_miyu_hosts(std::string_view json_text, std::vector<std::string>& out);
@@ -157,11 +161,15 @@ std::expected<void, std::string> align_miyu_im_port(
     if (miyu_cmd.empty()) return std::unexpected("miyu binary not found");
     if (!native_svc.subos_name.empty()) {
         std::string port_json = "[" + std::to_string(port) + "]";
-        auto r = noema::process::run_capture(noema::subos::resolve_run_spec(
-            noema::subos::wrap_exec_spec(
-                native_svc.subos_name, "sh",
-                {"-c", "\"$HOME/.local/bin/miyu\" config set im.qq.hosts '[\"127.0.0.1\"]' && \"$HOME/.local/bin/miyu\" config set im.qq.ports '" + port_json + "'"})));
-        if (!r || r->exit_code != 0) return std::unexpected("failed to align SubOS miyu im.qq config");
+        auto r = noema::process::run_capture(detail::subos_exec_adaptive_spec(
+            native_svc.subos_name, "sh",
+            {"-c", "\"$HOME/.local/bin/miyu\" config set im.qq.hosts '[\"0.0.0.0\"]' && "
+                   "\"$HOME/.local/bin/miyu\" config set im.qq.ports '" + port_json + "' && "
+                   "\"$HOME/.local/bin/miyu\" config set im.web.listen '\"0.0.0.0\"'"}));
+        if (!r || r->exit_code != 0) {
+            std::string err = !r ? r.error() : detail::trim_pv(r->stderr_text.empty() ? r->stdout_text : r->stderr_text);
+            return std::unexpected("failed to align SubOS miyu im.qq config" + (err.empty() ? "" : ": " + err));
+        }
         return {};
     }
     std::vector<std::string> hosts;

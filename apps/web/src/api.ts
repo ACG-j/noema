@@ -176,6 +176,14 @@ export const noemaApi = {
     requestJson<ManagedServiceState>(`/services/${encodeURIComponent(id)}/${action}`, { method: "POST" }),
   serviceAdminUrl: (id: string) =>
     requestJson<{ url: string; dynamic: boolean }>(`/services/${encodeURIComponent(id)}/admin-url`),
+  serviceQrBlob: async (id: string): Promise<Blob> => {
+    const res = await fetch(`${API_BASE}/services/${encodeURIComponent(id)}/qr?t=${Date.now()}`, {
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+    if (!res.ok) throw await parseError(res, `/services/${id}/qr`);
+    return res.blob();
+  },
   serviceLogs: (id: string, lines = 80) =>
     requestJson<ServiceLogsResponse>(`/services/${encodeURIComponent(id)}/logs?lines=${lines}`),
   backendStatus: (id: string) =>
