@@ -29,6 +29,10 @@ std::expected<std::string, std::string> ensure_miyu_qq_token(
     const std::filesystem::path& miyu_home,
     std::uint16_t port,
     std::string_view preferred_token);
+noema::process::RunSpec subos_exec_adaptive_spec(
+    std::string_view subos_name,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args);
 std::filesystem::path miyu_home_for(std::string_view subos_name);
 std::expected<bool, std::string> start_and_verify_miyu_im(
     std::string_view subos_name,
@@ -86,7 +90,7 @@ noema::process::RunSpec maybe_subos(
     if (subos_name.empty()) {
         return {.executable = std::move(executable), .args = std::move(args)};
     }
-    return noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(subos_name, executable, args));
+    return detail::subos_exec_adaptive_spec(subos_name, executable, args);
 }
 
 void upsert_service(noema::model::AppConfig& cfg, noema::model::ManagedServiceConfig item) {
@@ -214,8 +218,7 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
         if (subos_name.empty()) {
             spec = {.executable = miyu_cmd, .args = {"pkg", "install", "--yes", "im"}};
         } else {
-            spec = noema::subos::resolve_run_spec(
-                noema::subos::wrap_exec_spec(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install --yes im"}));
+            spec = detail::subos_exec_adaptive_spec(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install --yes im"});
         }
         auto res = noema::process::run_capture(spec);
         if (!res) {
@@ -324,8 +327,8 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         .unit = ds_unit_ok ? "noema-qq-deepsuki.service" : "",
                         .subos_name = subos_ok ? "noema-qq-deepsuki" : "",
                         .admin_url = has_webui ? "http://127.0.0.1:6099" : "",
-                        .backend_kind = (has_webui && has_env) ? "onebot_webui" : "",
-                        .backend_url = (has_webui && has_env) ? "http://127.0.0.1:6099" : "",
+                        .backend_kind = has_env ? (has_webui ? "onebot_webui" : "onebot_management") : "",
+                        .backend_url = has_env ? (has_webui ? "http://127.0.0.1:6099" : "http://127.0.0.1:6098") : "",
                         .backend_env_file = has_env ? env_path : "",
                         .backend_config_file = has_cfg ? cfg_path : "",
                         .bound_mode = apply_req.default_agent == "miyu" ? "native" : "channel",
@@ -333,6 +336,10 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         .note = has_webui ? "默认 QQ 协议端（SubOS 隔离）" : "默认 QQ 协议端（standalone）",
                     });
                 } else {
+                    if (existing_it->backend_kind.empty() && has_env) {
+                        existing_it->backend_kind = "onebot_management";
+                        existing_it->backend_url = "http://127.0.0.1:6098";
+                    }
                     if (existing_it->backend_config_file.empty() && has_cfg) existing_it->backend_config_file = cfg_path;
                     if (existing_it->kind != "systemd_user" && ds_unit_ok) { existing_it->kind = "systemd_user"; existing_it->unit = "noema-qq-deepsuki.service"; }
                     if (existing_it->bound_mode.empty()) {

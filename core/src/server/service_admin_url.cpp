@@ -3,6 +3,7 @@ module noema.server;
 import std;
 import noema.model;
 import noema.process;
+import noema.subos;
 
 namespace noema::server::detail {
 
@@ -62,6 +63,19 @@ std::expected<std::pair<std::string, bool>, std::string> resolve_service_admin_u
     if (!url.empty()) return std::pair{std::move(url), true};
     auto msg = trim_pv(res->stderr_text.empty() ? res->stdout_text : res->stderr_text);
     return std::unexpected(msg.empty() ? "failed to obtain miyu im web login URL" : msg);
+}
+
+noema::process::RunSpec subos_exec_adaptive_spec(
+    std::string_view subos_name,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args) {
+    noema::subos::Manager mgr;
+    if (auto sr = mgr.is_running(subos_name); sr && *sr) {
+        auto pub = read_miyu_im_publish_specs(subos_name, "http://127.0.0.1:8302", 8301);
+        return subos_exec_published_spec(subos_name, pub, inner_command, inner_args);
+    }
+    return noema::subos::resolve_run_spec(
+        noema::subos::wrap_exec_spec(subos_name, inner_command, inner_args));
 }
 
 }  // namespace noema::server::detail
