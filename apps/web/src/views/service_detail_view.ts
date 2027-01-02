@@ -1,6 +1,6 @@
 import { noemaApi, type BackendContacts, type ManagedServiceState } from "../api";
 import { navigate, type AppState } from "../store";
-import { errorMessage, escapeHtml, externalLinkBtn, ICONS } from "../ui";
+import { errorMessage, escapeHtml, ICONS, servicePanelBtn } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
 function filterContacts(contacts: BackendContacts | null, query: string) {
@@ -208,7 +208,7 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
         ${!svc.running && svc.can_start ? `<button type="button" class="btn btn-sm" data-sd-act="start" ${busy ? "disabled" : ""}>启动</button>` : ""}
         ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-sd-act="restart" ${busy ? "disabled" : ""}>重启</button>` : ""}
         ${svc.running && svc.can_stop ? `<button type="button" class="btn btn-danger btn-sm" data-sd-act="stop" ${busy ? "disabled" : ""}>停止</button>` : ""}
-        ${externalLinkBtn(svc.admin_url, "面板")}
+        ${servicePanelBtn(svc, "面板")}
       </div>
     </header>
     ${backendSection}

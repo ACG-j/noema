@@ -28,6 +28,8 @@ bool is_miyu_im_process_alive(
     std::string_view subos_name,
     const std::filesystem::path& status_json_path,
     const std::vector<std::string>& publish_specs);
+std::expected<std::pair<std::string, bool>, std::string> resolve_service_admin_url_impl(
+    const noema::model::ManagedServiceConfig& cfg);
 std::optional<std::uint16_t> extract_url_port(std::string_view url);
 
 struct PeerStatusFile {
@@ -461,6 +463,21 @@ HttpResponseData ControlServer::handle_services(const HttpRequestData& request, 
 
     if (segs.size() >= 6 && segs[4] == "backend") {
         return handle_service_backend(*it, request, match);
+    }
+
+    if (segs.size() == 5 && segs[4] == "admin-url") {
+        if (request.method != "GET") return svc_error(405, "method_not_allowed");
+        auto resolved = detail::resolve_service_admin_url_impl(*it);
+        if (!resolved) {
+            if (resolved.error() == "admin_url_unavailable") {
+                return svc_error(404, "admin_url_unavailable");
+            }
+            log("error", "service", id + " admin-url failed: " + resolved.error());
+            return svc_error(500, "admin_url_failed", resolved.error());
+        }
+        std::string body = R"({"url":")" + json_escape_svc(resolved->first) +
+                           R"(","dynamic":)" + (resolved->second ? "true" : "false") + "}";
+        return svc_json(200, std::move(body));
     }
 
     if (segs.size() == 5 && segs[4] == "logs") {

@@ -523,6 +523,30 @@ window.addEventListener("keydown", (ev) => {
   }
 });
 
+document.addEventListener("click", (ev) => {
+  const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-open-service-panel]");
+  if (!btn) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const id = btn.dataset.openServicePanel!;
+  const win = window.open("", "_blank");
+  if (win) win.opener = null;
+  btn.disabled = true;
+  void noemaApi
+    .serviceAdminUrl(id)
+    .then((res) => {
+      if (win) win.location.href = res.url;
+      else window.location.assign(res.url);
+    })
+    .catch((err) => {
+      win?.close();
+      setNotice("err", `打开管理页失败：${errorMessage(err)}`);
+    })
+    .finally(() => {
+      btn.disabled = false;
+    });
+});
+
 window.addEventListener("error", (ev) => {
   const msg = ev.error ? errorMessage(ev.error) : (ev.message || "页面脚本异常");
   recordClientError(msg);

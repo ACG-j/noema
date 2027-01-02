@@ -566,3 +566,30 @@ UTest subos_miyu_home_and_publish_helpers{
         else unsetenv("XLINGS_HOME");
         fs::remove_all(tmp_xh, ec);
     }};
+
+UTest service_admin_url_endpoint{
+    "GET /api/v1/services/{id}/admin-url handles static urls, missing urls, and method guards",
+    tag{"server"},
+    [] {
+        noema::model::AppConfig cfg{
+            .services = {
+                {.id = "qq_web", .label = "QQ Web", .role = "channel", .kind = "systemd_user",
+                 .admin_url = "http://127.0.0.1:6099"},
+                {.id = "qq_bare", .label = "QQ Bare", .role = "channel", .kind = "systemd_user"},
+            },
+        };
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+
+        auto ok = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_web/admin-url"});
+        expect(eq(ok.status, 200u));
+        expect(ok.body.contains(R"("url":"http://127.0.0.1:6099")"));
+        expect(ok.body.contains(R"("dynamic":false)"));
+
+        auto miss = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_bare/admin-url"});
+        expect(eq(miss.status, 404u));
+        expect(miss.body.contains("admin_url_unavailable"));
+
+        auto bad_method = srv.handle_http_request({.method = "POST", .target = "/api/v1/services/qq_web/admin-url"});
+        expect(eq(bad_method.status, 405u));
+    }};
