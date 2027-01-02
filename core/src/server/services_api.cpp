@@ -16,6 +16,20 @@ HttpResponseData make_error_response(
     std::string_view message = {},
     std::string_view request_id = {});
 std::string tail_text_file(const std::filesystem::path& path, std::size_t max_lines);
+noema::process::RunSpec subos_exec_published_spec(
+    std::string_view subos_name,
+    const std::vector<std::string>& publish_specs,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args);
+std::expected<void, std::string> ensure_subos_session_running(
+    std::string_view subos_name,
+    const std::vector<std::string>& publish_specs);
+bool is_miyu_im_process_alive(
+    std::string_view subos_name,
+    const std::filesystem::path& status_json_path,
+    const std::vector<std::string>& publish_specs);
+std::expected<std::pair<std::string, bool>, std::string> resolve_service_admin_url_impl(
+    const noema::model::ManagedServiceConfig& cfg);
 std::optional<std::uint16_t> extract_url_port(std::string_view url);
 
 struct PeerStatusFile {
@@ -130,12 +144,21 @@ void apply_status_file(const noema::model::ManagedServiceConfig& cfg, noema::mod
     }
 }
 
+std::vector<std::string> service_publish_specs(const noema::model::ManagedServiceConfig& cfg) {
+    if (cfg.subos_name.empty()) return {};
+    if (cfg.role == "native_agent" || cfg.id == "miyu_im") {
+        return read_miyu_im_publish_specs(cfg.subos_name, cfg.admin_url, 8301);
+    }
+    return {};
+}
+
 noema::process::RunSpec build_service_run_spec(
     const noema::model::ManagedServiceConfig& cfg,
     const std::vector<std::string>& args) {
     if (cfg.subos_name.empty()) {
         return {.executable = cfg.command, .args = args};
     }
+    auto pub = service_publish_specs(cfg);
     if (cfg.command.starts_with("$HOME/")) {
         std::string cmd = "\"$HOME/" + cfg.command.substr(6) + "\"";
         for (const auto& a : args) {
@@ -147,9 +170,9 @@ noema::process::RunSpec build_service_run_spec(
             }
             cmd.push_back('\'');
         }
-        return noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(cfg.subos_name, "sh", {"-c", std::move(cmd)}));
+        return detail::subos_exec_published_spec(cfg.subos_name, pub, "sh", {"-c", std::move(cmd)});
     }
-    return noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(cfg.subos_name, cfg.command, args));
+    return detail::subos_exec_published_spec(cfg.subos_name, pub, cfg.command, args);
 }
 
 std::uint16_t read_reverse_ws_port(const noema::model::ManagedServiceConfig& cfg) {
@@ -253,14 +276,30 @@ noema::model::ManagedServiceState probe_service(const noema::model::ManagedServi
     st.can_start = !cfg.command.empty() && !cfg.start_args.empty();
     st.can_stop = !cfg.command.empty() && !cfg.stop_args.empty();
     st.can_restart = !cfg.command.empty() && !cfg.restart_args.empty();
+    if (!cfg.subos_name.empty()) {
+        noema::subos::Manager mgr;
+        auto sr = mgr.is_running(cfg.subos_name);
+        if (!sr || !*sr) {
+            st.running = false;
+            st.peer_connected = false;
+            st.status_text = "SubOS stopped";
+            return st;
+        }
+    }
     if (!cfg.command.empty() && !cfg.status_args.empty()) {
         auto res = noema::process::run_capture(build_service_run_spec(cfg, cfg.status_args));
         if (!res) {
             st.error = res.error();
             return st;
         }
-        st.running = (res->exit_code == 0);
         st.status_text = trim_copy(res->stdout_text);
+        st.running = (res->exit_code == 0) && !is_miyu_im_status_starting(st.status_text);
+    }
+    if (!cfg.subos_name.empty() && st.running && !cfg.status_file.empty()) {
+        auto pub = service_publish_specs(cfg);
+        if (!detail::is_miyu_im_process_alive(cfg.subos_name, expand_home_path(cfg.status_file), pub)) {
+            st.running = false;
+        }
     }
     apply_status_file(cfg, st);
     if (!st.running) {
@@ -309,6 +348,12 @@ std::expected<void, std::string> run_service_action(
     else if (action == "restart") args = &cfg.restart_args;
     if (!args || args->empty()) {
         return std::unexpected("action '" + std::string{action} + "' is not configured for service '" + cfg.id + "'");
+    }
+    if (!cfg.subos_name.empty() && (action == "start" || action == "restart")) {
+        auto pub = service_publish_specs(cfg);
+        if (auto started = detail::ensure_subos_session_running(cfg.subos_name, pub); !started) {
+            return std::unexpected(started.error());
+        }
     }
     auto res = noema::process::run_capture(build_service_run_spec(cfg, *args));
     if (!res) return std::unexpected(res.error());
@@ -418,6 +463,21 @@ HttpResponseData ControlServer::handle_services(const HttpRequestData& request, 
 
     if (segs.size() >= 6 && segs[4] == "backend") {
         return handle_service_backend(*it, request, match);
+    }
+
+    if (segs.size() == 5 && segs[4] == "admin-url") {
+        if (request.method != "GET") return svc_error(405, "method_not_allowed");
+        auto resolved = detail::resolve_service_admin_url_impl(*it);
+        if (!resolved) {
+            if (resolved.error() == "admin_url_unavailable") {
+                return svc_error(404, "admin_url_unavailable");
+            }
+            log("error", "service", id + " admin-url failed: " + resolved.error());
+            return svc_error(500, "admin_url_failed", resolved.error());
+        }
+        std::string body = R"({"url":")" + json_escape_svc(resolved->first) +
+                           R"(","dynamic":)" + (resolved->second ? "true" : "false") + "}";
+        return svc_json(200, std::move(body));
     }
 
     if (segs.size() == 5 && segs[4] == "logs") {

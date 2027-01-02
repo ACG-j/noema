@@ -30,6 +30,10 @@ std::expected<std::string, std::string> ensure_miyu_qq_token(
     std::uint16_t port,
     std::string_view preferred_token);
 std::filesystem::path miyu_home_for(std::string_view subos_name);
+std::expected<bool, std::string> start_and_verify_miyu_im(
+    std::string_view subos_name,
+    const std::string& run_miyu,
+    std::uint16_t ws_port);
 std::expected<void, std::string> write_deepsuki_binding_config_impl(
     const std::filesystem::path& config_path,
     std::string_view mode,
@@ -472,10 +476,13 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                         state->push_step("miyu_im_pkg", "ok", "SubOS 内 Miyu im 插件已安装");
                     }
                     std::string port_json = "[" + std::to_string(apply_req.deepsuki_port) + "]";
+                    // pasta --publish forwards into the sandbox's 0.0.0.0 listener; host exposure stays 127.0.0.1.
                     (void)noema::process::run_capture(maybe_subos(
                         subos_name, "sh",
-                        {"-c", "\"$HOME/.local/bin/miyu\" config set im.qq.hosts '[\"127.0.0.1\"]' && \"$HOME/.local/bin/miyu\" config set im.qq.ports '" + port_json + "'"}));
-                    state->push_step("miyu_config", "ok", "已在 SubOS 内配置 im.qq（127.0.0.1:" + std::to_string(apply_req.deepsuki_port) + "）");
+                        {"-c", "\"$HOME/.local/bin/miyu\" config set im.qq.hosts '[\"0.0.0.0\"]' && "
+                               "\"$HOME/.local/bin/miyu\" config set im.qq.ports '" + port_json + "' && "
+                               "\"$HOME/.local/bin/miyu\" config set im.web.listen '\"0.0.0.0\"'"}));
+                    state->push_step("miyu_config", "ok", "已在 SubOS 内配置 im.qq（0.0.0.0:" + std::to_string(apply_req.deepsuki_port) + "，宿主 127.0.0.1）");
                 }
 
                 auto mh = detail::miyu_home_for(subos_name);
@@ -496,15 +503,11 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
                 }
 
                 if (apply_req.start_services) {
-                    auto st = noema::process::run_capture(maybe_subos(subos_name, subos_name.empty() ? run_miyu : "sh",
-                        subos_name.empty() ? std::vector<std::string>{"im", "status"} : std::vector<std::string>{"-c", "\"$HOME/.local/bin/miyu\" im status"}));
-                    if (!st || st->exit_code != 0) {
-                        auto sr = noema::process::run_capture(maybe_subos(subos_name, subos_name.empty() ? run_miyu : "sh",
-                            subos_name.empty() ? std::vector<std::string>{"im", "start"} : std::vector<std::string>{"-c", "\"$HOME/.local/bin/miyu\" im start"}));
-                        state->push_step("miyu_start", (sr && sr->exit_code == 0) ? "ok" : "warn",
-                                         (sr && sr->exit_code == 0) ? "已启动 miyu-im" : "未能启动 miyu-im，可在服务页查看日志");
+                    auto started = detail::start_and_verify_miyu_im(subos_name, run_miyu, apply_req.deepsuki_port);
+                    if (!started) {
+                        state->push_step("miyu_start", "warn", started.error());
                     } else {
-                        state->push_step("miyu_start", "ok", "miyu-im 已在运行");
+                        state->push_step("miyu_start", "ok", *started ? "已启动 miyu-im" : "miyu-im 已在运行");
                     }
                 }
                 upsert_service(cfg_copy, noema::model::ManagedServiceConfig{

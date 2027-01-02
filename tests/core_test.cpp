@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 import std;
 import noema;
 import mcpplibs.mtest;
@@ -528,4 +530,66 @@ UTest fedora_subos_compat_helpers{
 
         auto plain = noema::server::format_subos_net_error("network timeout");
         expect(eq(plain, std::string{"network timeout"}));
+
+        expect(noema::server::is_miyu_im_status_starting("Connect Messaging is starting"));
+        expect(noema::server::is_miyu_im_status_starting("接入通讯平台正在启动"));
+        expect(!noema::server::is_miyu_im_status_starting("Connect Messaging is running"));
+        expect(!noema::server::is_miyu_im_status_starting("接入通讯平台正在运行（进程 27）"));
+    }};
+
+UTest subos_miyu_home_and_publish_helpers{
+    "miyu_home_for resolves private neutral home/user/.miyu and read_miyu_im_publish_specs reads config ports",
+    tag{"server"},
+    [] {
+        namespace fs = std::filesystem;
+        auto prev_xh = std::getenv("XLINGS_HOME");
+        std::string saved_xh = prev_xh ? prev_xh : "";
+        auto tmp_xh = fs::temp_directory_path() / "noema-subos-miyu-home-test";
+        std::error_code ec;
+        fs::remove_all(tmp_xh, ec);
+        auto cfg_dir = tmp_xh / "subos" / "noema-miyu" / "home" / "user" / ".miyu" / "etc";
+        fs::create_directories(cfg_dir);
+        {
+            std::ofstream ofs(cfg_dir / "config.toml");
+            ofs << "[im.qq]\nhosts = [\"0.0.0.0\"]\nports = [8401]\n";
+        }
+        setenv("XLINGS_HOME", tmp_xh.c_str(), 1);
+        auto mh = noema::server::miyu_home_for("noema-miyu");
+        expect(eq(mh.string(), (tmp_xh / "subos" / "noema-miyu" / "home" / "user" / ".miyu").string()));
+
+        auto pub = noema::server::read_miyu_im_publish_specs("noema-miyu", "http://127.0.0.1:8402", 8301);
+        expect(eq(pub.size(), std::size_t{2}));
+        expect(eq(pub[0], std::string{"127.0.0.1/8401:8401"}));
+        expect(eq(pub[1], std::string{"127.0.0.1/8402:8402"}));
+
+        if (prev_xh) setenv("XLINGS_HOME", saved_xh.c_str(), 1);
+        else unsetenv("XLINGS_HOME");
+        fs::remove_all(tmp_xh, ec);
+    }};
+
+UTest service_admin_url_endpoint{
+    "GET /api/v1/services/{id}/admin-url handles static urls, missing urls, and method guards",
+    tag{"server"},
+    [] {
+        noema::model::AppConfig cfg{
+            .services = {
+                {.id = "qq_web", .label = "QQ Web", .role = "channel", .kind = "systemd_user",
+                 .admin_url = "http://127.0.0.1:6099"},
+                {.id = "qq_bare", .label = "QQ Bare", .role = "channel", .kind = "systemd_user"},
+            },
+        };
+        noema::router::Router router{cfg};
+        noema::server::ControlServer srv{cfg, router};
+
+        auto ok = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_web/admin-url"});
+        expect(eq(ok.status, 200u));
+        expect(ok.body.contains(R"("url":"http://127.0.0.1:6099")"));
+        expect(ok.body.contains(R"("dynamic":false)"));
+
+        auto miss = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_bare/admin-url"});
+        expect(eq(miss.status, 404u));
+        expect(miss.body.contains("admin_url_unavailable"));
+
+        auto bad_method = srv.handle_http_request({.method = "POST", .target = "/api/v1/services/qq_web/admin-url"});
+        expect(eq(bad_method.status, 405u));
     }};

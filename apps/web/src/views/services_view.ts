@@ -1,6 +1,6 @@
 import { noemaApi, type ManagedServiceState, type VersionUpdateResult } from "../api";
 import { bindingLabel, navigate, type AppState } from "../store";
-import { errorMessage, escapeHtml, externalLinkBtn, ICONS } from "../ui";
+import { errorMessage, escapeHtml, externalLinkBtn, ICONS, servicePanelBtn } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
 function renderBindingOptions(state: AppState): string {
@@ -40,7 +40,7 @@ function renderServiceRow(state: AppState, svc: ManagedServiceState, busyId: str
         ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-svc-action="restart" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>${busy ? `<span class="spin"></span>` : "重启"}</button>` : ""}
         ${svc.running && svc.can_stop ? `<button type="button" class="btn btn-danger btn-sm" data-svc-action="stop" data-svc-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>停止</button>` : ""}
         <button type="button" class="btn btn-ghost btn-sm" data-svc-logs="${escapeHtml(svc.id)}" data-svc-label="${escapeHtml(svc.label)}">日志</button>
-        ${svc.admin_url ? externalLinkBtn(svc.admin_url, "面板") : ""}
+        ${svc.admin_url || svc.role === "native_agent" ? servicePanelBtn(svc, "面板") : ""}
       </div>
     </div>`;
 }

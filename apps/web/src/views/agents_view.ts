@@ -1,6 +1,6 @@
 import { noemaApi, type AgentConfig } from "../api";
 import { agentCap, navigate, type AppState } from "../store";
-import { errorMessage, escapeHtml, externalLinkBtn } from "../ui";
+import { errorMessage, escapeHtml, externalLinkBtn, servicePanelBtn } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
 export function renderAgentsView(state: AppState): string {
@@ -70,7 +70,7 @@ export function renderAgentsView(state: AppState): string {
             ${svc.running && svc.can_restart ? `<button type="button" class="btn btn-ghost btn-sm" data-native-act="restart" data-native-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>重启</button>` : ""}
             ${svc.running && svc.can_stop ? `<button type="button" class="btn btn-danger btn-sm" data-native-act="stop" data-native-id="${escapeHtml(svc.id)}" ${busy ? "disabled" : ""}>停止</button>` : ""}
             <button type="button" class="btn btn-ghost btn-sm" id="native-open-setup">配对</button>
-            ${externalLinkBtn(svc.admin_url, "面板")}
+            ${servicePanelBtn(svc, "面板")}
           </div>
         </div>`;
     })

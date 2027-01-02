@@ -1,7 +1,7 @@
 import { noemaApi } from "../api";
 import { exportDiagnostics } from "../diagnostics";
 import { applyUiScale, type AppState, type UiScale } from "../store";
-import { errorMessage, escapeHtml, externalLinkBtn, parseCsv } from "../ui";
+import { errorMessage, escapeHtml, externalLinkBtn, parseCsv, servicePanelBtn } from "../ui";
 import type { ViewCb } from "./sessions_view";
 
 export function renderSettingsView(state: AppState): string {
@@ -15,12 +15,13 @@ export function renderSettingsView(state: AppState): string {
 
   const seenUrls = new Set<string>();
   const externalLinks = [
-    ...state.services.filter((s) => s.admin_url).map((s) => ({ label: s.label, url: s.admin_url })),
-    ...state.channels.filter((c) => c.admin_url).map((c) => ({ label: c.id, url: c.admin_url })),
-    ...state.agents.filter((a) => a.admin_url).map((a) => ({ label: a.id, url: a.admin_url })),
+    ...state.services.filter((s) => s.admin_url || s.role === "native_agent").map((s) => ({ label: s.label, url: s.admin_url, svc: s })),
+    ...state.channels.filter((c) => c.admin_url).map((c) => ({ label: c.id, url: c.admin_url, svc: null })),
+    ...state.agents.filter((a) => a.admin_url).map((a) => ({ label: a.id, url: a.admin_url, svc: null })),
   ].filter((item) => {
-    if (seenUrls.has(item.url)) return false;
-    seenUrls.add(item.url);
+    const key = item.svc && (item.svc.role === "native_agent" || item.svc.id === "miyu_im") ? `svc:${item.svc.id}` : item.url;
+    if (!key || seenUrls.has(key)) return false;
+    seenUrls.add(key);
     return true;
   });
 
@@ -89,7 +90,7 @@ export function renderSettingsView(state: AppState): string {
       <section class="section">
         <div class="section-head"><h2>外部面板</h2></div>
         <div class="actions">
-          ${externalLinks.map((x) => externalLinkBtn(x.url, x.label)).join("")}
+          ${externalLinks.map((x) => (x.svc ? servicePanelBtn(x.svc, x.label) : externalLinkBtn(x.url, x.label))).join("")}
         </div>
       </section>` : ""}
   `;

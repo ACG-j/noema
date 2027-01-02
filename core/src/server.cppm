@@ -67,6 +67,12 @@ std::expected<HttpResponseData, std::string> load_static_asset(
     std::string_view request_target);
 std::vector<std::string> detect_host_ca_mounts(const std::filesystem::path& root = "/");
 std::string format_subos_net_error(std::string_view raw_err);
+std::filesystem::path miyu_home_for(std::string_view subos_name);
+std::vector<std::string> read_miyu_im_publish_specs(
+    std::string_view subos_name,
+    std::string_view admin_url = {},
+    std::uint16_t fallback_ws_port = 8301);
+bool is_miyu_im_status_starting(std::string_view status_text);
 
 class ControlServer {
 public:

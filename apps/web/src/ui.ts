@@ -81,6 +81,16 @@ export function externalLinkBtn(rawUrl: string, label = "原厂面板"): string 
   return `<a class="btn btn-ghost btn-sm" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}${ICONS.ext}</a>`;
 }
 
+export function servicePanelBtn(
+  svc: { id: string; role: string; admin_url: string },
+  label = "面板"
+): string {
+  if (svc.role === "native_agent" || svc.id === "miyu_im") {
+    return `<button type="button" class="btn btn-ghost btn-sm" data-open-service-panel="${escapeHtml(svc.id)}">${escapeHtml(label)}${ICONS.ext}</button>`;
+  }
+  return externalLinkBtn(svc.admin_url, label);
+}
+
 export function renderLogLines(entries: LogEntry[], mode: "activity" | "raw"): string {
   const visible = mode === "activity"
     ? entries.filter((l) => l.level !== "debug")

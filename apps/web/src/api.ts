@@ -174,6 +174,8 @@ export const noemaApi = {
     }),
   serviceAction: (id: string, action: "start" | "stop" | "restart") =>
     requestJson<ManagedServiceState>(`/services/${encodeURIComponent(id)}/${action}`, { method: "POST" }),
+  serviceAdminUrl: (id: string) =>
+    requestJson<{ url: string; dynamic: boolean }>(`/services/${encodeURIComponent(id)}/admin-url`),
   serviceLogs: (id: string, lines = 80) =>
     requestJson<ServiceLogsResponse>(`/services/${encodeURIComponent(id)}/logs?lines=${lines}`),
   backendStatus: (id: string) =>
