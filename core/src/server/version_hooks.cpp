@@ -9,6 +9,10 @@ import mcpplibs.mwrap.glaze;
 namespace noema::server::detail {
 
 std::string trim_pv(std::string_view s);
+noema::process::RunSpec subos_exec_adaptive_spec(
+    std::string_view subos_name,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args);
 noema::process::RunSpec subos_exec_published_spec(
     std::string_view subos_name,
     const std::vector<std::string>& publish_specs,
@@ -93,8 +97,7 @@ noema::process::RunSpec miyu_run_spec(
     std::string_view shell_args,
     std::vector<std::string> direct_args) {
     if (!subos.empty()) {
-        return noema::subos::resolve_run_spec(
-            noema::subos::wrap_exec_spec(subos, "sh", {"-c", "\"$HOME/.local/bin/miyu\" " + std::string{shell_args}}));
+        return subos_exec_adaptive_spec(subos, "sh", {"-c", "\"$HOME/.local/bin/miyu\" " + std::string{shell_args}});
     }
     return {.executable = cmd.empty() ? find_host_binary("miyu") : cmd, .args = std::move(direct_args)};
 }
