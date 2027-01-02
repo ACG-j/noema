@@ -3,6 +3,7 @@ module noema.server;
 import std;
 import noema.model;
 import noema.process;
+import noema.subos;
 
 namespace noema::server::detail {
 
@@ -62,6 +63,36 @@ std::expected<std::pair<std::string, bool>, std::string> resolve_service_admin_u
     if (!url.empty()) return std::pair{std::move(url), true};
     auto msg = trim_pv(res->stderr_text.empty() ? res->stdout_text : res->stderr_text);
     return std::unexpected(msg.empty() ? "failed to obtain miyu im web login URL" : msg);
+}
+
+noema::process::RunSpec subos_exec_adaptive_spec(
+    std::string_view subos_name,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args) {
+    noema::subos::Manager mgr;
+    if (auto sr = mgr.is_running(subos_name); sr && *sr) {
+        auto pub = read_miyu_im_publish_specs(subos_name, "http://127.0.0.1:8302", 8301);
+        return subos_exec_published_spec(subos_name, pub, inner_command, inner_args);
+    }
+    return noema::subos::resolve_run_spec(
+        noema::subos::wrap_exec_spec(subos_name, inner_command, inner_args));
+}
+
+std::expected<std::string, std::string> read_service_qr_png(
+    const noema::model::ManagedServiceConfig& cfg) {
+    if (cfg.backend_config_file.empty()) {
+        return std::unexpected("qr_unavailable");
+    }
+    auto qr_path = noema::model::expand_home_path(cfg.backend_config_file).parent_path() / "qrcode.png";
+    std::error_code ec;
+    if (!std::filesystem::exists(qr_path, ec) || !std::filesystem::is_regular_file(qr_path, ec)) {
+        return std::unexpected("qr_not_ready");
+    }
+    std::ifstream ifs(qr_path, std::ios::binary);
+    if (!ifs) {
+        return std::unexpected("qr_read_failed");
+    }
+    return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
 }
 
 }  // namespace noema::server::detail

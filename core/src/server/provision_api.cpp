@@ -29,6 +29,10 @@ std::expected<std::string, std::string> ensure_miyu_qq_token(
     const std::filesystem::path& miyu_home,
     std::uint16_t port,
     std::string_view preferred_token);
+noema::process::RunSpec subos_exec_adaptive_spec(
+    std::string_view subos_name,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args);
 std::filesystem::path miyu_home_for(std::string_view subos_name);
 std::expected<bool, std::string> start_and_verify_miyu_im(
     std::string_view subos_name,
@@ -86,7 +90,7 @@ noema::process::RunSpec maybe_subos(
     if (subos_name.empty()) {
         return {.executable = std::move(executable), .args = std::move(args)};
     }
-    return noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(subos_name, executable, args));
+    return detail::subos_exec_adaptive_spec(subos_name, executable, args);
 }
 
 void upsert_service(noema::model::AppConfig& cfg, noema::model::ManagedServiceConfig item) {
@@ -214,8 +218,7 @@ HttpResponseData ControlServer::handle_setup(const HttpRequestData& request, con
         if (subos_name.empty()) {
             spec = {.executable = miyu_cmd, .args = {"pkg", "install", "--yes", "im"}};
         } else {
-            spec = noema::subos::resolve_run_spec(
-                noema::subos::wrap_exec_spec(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install --yes im"}));
+            spec = detail::subos_exec_adaptive_spec(subos_name, "sh", {"-c", "\"$HOME/.local/bin/miyu\" pkg install --yes im"});
         }
         auto res = noema::process::run_capture(spec);
         if (!res) {

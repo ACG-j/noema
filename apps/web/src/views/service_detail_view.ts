@@ -192,7 +192,23 @@ export function renderServiceDetailView(state: AppState, serviceId: string): str
         </div>
         <div class="flat-list" id="sd-contact-list">${list.html}</div>
       </section>`
-    : renderBindingSection(state, svc);
+    : `${renderBindingSection(state, svc)}
+      ${svc.role === "channel" && svc.has_config_file ? `
+      <section class="section">
+        <div class="panel">
+          <div class="section-head">
+            <h2>登录（standalone 二维码）</h2>
+            <div class="actions">
+              <button type="button" class="btn btn-sm" id="sd-standalone-qr-btn" ${state.backendQrLoading ? "disabled" : ""}>${state.backendQrLoading ? `<span class="spin"></span><span>读取中…</span>` : "读取二维码"}</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="sd-standalone-logs-btn">查看日志</button>
+            </div>
+          </div>
+          ${state.backendError ? `<div class="notice-bar err" style="margin:0 0 10px">${escapeHtml(state.backendError)}</div>` : ""}
+          ${state.backendForService === svc.id && state.backendQrUrl
+            ? `<div class="qr-box"><img src="${state.backendQrUrl}" alt="QR" /><div class="muted">请使用手机 QQ 扫码确认登录</div></div>`
+            : `<div class="muted">当前为独立运行包（不含原厂 WebUI），点「读取二维码」查看 qrcode.png</div>`}
+        </div>
+      </section>` : ""}`;
 
   return `
     <header class="page-head">
@@ -295,6 +311,30 @@ export function bindServiceDetailView(
         })
         .catch((err) => { state.serviceBusyId = null; cb.onRerender(); cb.onError(errorMessage(err)); });
     });
+  });
+
+  root.querySelector<HTMLButtonElement>("#sd-standalone-qr-btn")?.addEventListener("click", () => {
+    state.backendQrLoading = true;
+    state.backendError = "";
+    cb.onRerender();
+    void noemaApi
+      .serviceQrBlob(serviceId)
+      .then((blob) => {
+        if (state.backendQrUrl) URL.revokeObjectURL(state.backendQrUrl);
+        state.backendForService = serviceId;
+        state.backendQrUrl = URL.createObjectURL(blob);
+        state.backendQrLoading = false;
+        state.backendError = "";
+        cb.onRerender();
+      })
+      .catch((err) => {
+        state.backendQrLoading = false;
+        state.backendError = errorMessage(err);
+        cb.onRerender();
+      });
+  });
+  root.querySelector<HTMLButtonElement>("#sd-standalone-logs-btn")?.addEventListener("click", () => {
+    navigate({ name: "services" });
   });
 
   root.querySelector<HTMLButtonElement>("#sd-qr-btn")?.addEventListener("click", () => {
