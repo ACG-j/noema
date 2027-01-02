@@ -30,8 +30,6 @@ bool is_miyu_im_process_alive(
     const std::vector<std::string>& publish_specs);
 std::expected<std::pair<std::string, bool>, std::string> resolve_service_admin_url_impl(
     const noema::model::ManagedServiceConfig& cfg);
-std::expected<std::string, std::string> read_service_qr_png(
-    const noema::model::ManagedServiceConfig& cfg);
 std::optional<std::uint16_t> extract_url_port(std::string_view url);
 
 struct PeerStatusFile {
@@ -465,22 +463,6 @@ HttpResponseData ControlServer::handle_services(const HttpRequestData& request, 
 
     if (segs.size() >= 6 && segs[4] == "backend") {
         return handle_service_backend(*it, request, match);
-    }
-
-    if (segs.size() == 5 && segs[4] == "qr") {
-        if (request.method != "GET") return svc_error(405, "method_not_allowed");
-        auto png = detail::read_service_qr_png(*it);
-        if (!png) {
-            if (png.error() == "qr_not_ready") {
-                return svc_error(404, "qr_not_ready", "二维码尚未生成（请查看日志确认网络或 DNS 是否正常）");
-            }
-            return svc_error(404, png.error());
-        }
-        return HttpResponseData{
-            .status = 200,
-            .content_type = "image/png",
-            .body = std::move(*png),
-        };
     }
 
     if (segs.size() == 5 && segs[4] == "admin-url") {

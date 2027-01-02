@@ -23,6 +23,11 @@ struct WebuiLoginResponse {
     std::string csrf{};
 };
 
+HttpResponseData handle_onebot_management_backend(
+    const noema::model::ManagedServiceConfig& svc,
+    const HttpRequestData& request,
+    std::string_view sub);
+
 }  // namespace noema::server::detail
 
 namespace noema::server {
@@ -285,6 +290,15 @@ HttpResponseData ControlServer::handle_service_backend(
     const noema::model::ManagedServiceConfig& svc,
     const HttpRequestData& request,
     const RouteMatch& match) {
+    const auto& segs = match.segments;  // ["api", "v1", "services", id, "backend", ...]
+    std::string sub;
+    for (std::size_t i = 5; i < segs.size(); ++i) {
+        if (!sub.empty()) sub.push_back('/');
+        sub.append(segs[i]);
+    }
+    if (svc.backend_kind == "onebot_management") {
+        return detail::handle_onebot_management_backend(svc, request, sub);
+    }
     if (svc.backend_kind != "onebot_webui") {
         return bp_error(400, "backend_unsupported", "service does not expose a supported backend");
     }
@@ -294,13 +308,6 @@ HttpResponseData ControlServer::handle_service_backend(
     auto url = parse_http_url(svc.backend_url);
     if (!url) {
         return bp_error(400, "invalid_backend_url", url.error());
-    }
-
-    const auto& segs = match.segments;  // ["api", "v1", "services", id, "backend", ...]
-    std::string sub;
-    for (std::size_t i = 5; i < segs.size(); ++i) {
-        if (!sub.empty()) sub.push_back('/');
-        sub.append(segs[i]);
     }
 
     http::verb verb = http::verb::get;

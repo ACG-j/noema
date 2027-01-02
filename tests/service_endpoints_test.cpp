@@ -31,37 +31,26 @@ UTest service_admin_url_endpoint{
         expect(eq(bad_method.status, 405u));
     }};
 
-UTest service_standalone_qr_endpoint{
-    "GET /api/v1/services/{id}/qr serves qrcode.png beside config.json and fails fast when missing",
+UTest service_onebot_management_guards{
+    "onebot_management backend validates url, auth env file, and qsign/route behavior fail-fast",
     tag{"server"},
     [] {
-        namespace fs = std::filesystem;
-        auto tmp = fs::temp_directory_path() / "noema-standalone-qr-test";
-        std::error_code ec;
-        fs::remove_all(tmp, ec);
-        fs::create_directories(tmp);
-        auto cfg_path = tmp / "config.json";
-        { std::ofstream(cfg_path) << "{}"; }
-        auto qr_path = tmp / "qrcode.png";
-        const std::string fake_png = "\x89PNG\r\n\x1a\nTEST";
-
         noema::model::AppConfig cfg{
             .services = {
-                {.id = "qq_solo", .label = "QQ Solo", .role = "channel", .kind = "systemd_user",
-                 .backend_config_file = cfg_path.string()},
+                {.id = "qq_mgmt", .label = "QQ Mgmt", .role = "channel", .kind = "systemd_user",
+                 .backend_kind = "onebot_management", .backend_url = "http://127.0.0.1:6098"},
+                {.id = "qq_bad", .label = "QQ Bad", .role = "channel", .kind = "systemd_user",
+                 .backend_kind = "onebot_management", .backend_url = "https://127.0.0.1:6098"},
             },
         };
         noema::router::Router router{cfg};
         noema::server::ControlServer srv{cfg, router};
 
-        auto missing = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_solo/qr"});
-        expect(eq(missing.status, 404u));
-        expect(missing.body.contains("qr_not_ready"));
+        auto no_env = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_mgmt/backend/status"});
+        expect(eq(no_env.status, 502u));
+        expect(no_env.body.contains("backend_auth_failed"));
 
-        { std::ofstream(qr_path, std::ios::binary) << fake_png; }
-        auto ok = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_solo/qr"});
-        expect(eq(ok.status, 200u));
-        expect(eq(ok.content_type, std::string{"image/png"}));
-        expect(eq(ok.body, fake_png));
-        fs::remove_all(tmp, ec);
+        auto bad_url = srv.handle_http_request({.method = "GET", .target = "/api/v1/services/qq_bad/backend/status"});
+        expect(eq(bad_url.status, 400u));
+        expect(bad_url.body.contains("invalid_backend_url"));
     }};
