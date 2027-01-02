@@ -270,8 +270,127 @@ std::expected<std::string, std::string> ensure_miyu_qq_token(
 }
 
 std::filesystem::path miyu_home_for(std::string_view subos_name) {
-    if (subos_name.empty()) return expand_home_pv("~/.miyu");
-    return noema::model::xlings_home_dir() / "subos" / subos_name / "home" / ".miyu";
+    return noema::server::miyu_home_for(subos_name);
+}
+
+std::vector<std::string> read_miyu_im_publish_specs(
+    std::string_view subos_name,
+    std::string_view admin_url,
+    std::uint16_t fallback_ws_port) {
+    return noema::server::read_miyu_im_publish_specs(subos_name, admin_url, fallback_ws_port);
+}
+
+noema::process::RunSpec subos_exec_published_spec(
+    std::string_view subos_name,
+    const std::vector<std::string>& publish_specs,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args) {
+    std::vector<std::string> args = {"subos", "exec", std::string{subos_name}};
+    for (const auto& pub : publish_specs) {
+        args.emplace_back("--publish");
+        args.push_back(pub);
+    }
+    args.emplace_back("--");
+    args.emplace_back(inner_command);
+    for (const auto& item : inner_args) {
+        args.push_back(item);
+    }
+    return noema::subos::resolve_run_spec({.executable = "xlings", .args = std::move(args)});
+}
+
+std::expected<void, std::string> ensure_subos_session_running(
+    std::string_view subos_name,
+    const std::vector<std::string>& publish_specs) {
+    if (subos_name.empty()) return {};
+    noema::subos::Manager mgr;
+    if (auto running = mgr.is_running(subos_name); running && *running) {
+        return {};
+    }
+    std::vector<std::string> args = {"subos", "start", std::string{subos_name}};
+    for (const auto& pub : publish_specs) {
+        args.emplace_back("--publish");
+        args.push_back(pub);
+    }
+    auto res = noema::process::run_capture(noema::subos::resolve_run_spec({
+        .executable = "xlings",
+        .args = std::move(args),
+    }));
+    if (!res) {
+        return std::unexpected(noema::server::format_subos_net_error(res.error()));
+    }
+    if (res->exit_code != 0) {
+        auto err = trim_pv(res->stderr_text.empty() ? res->stdout_text : res->stderr_text);
+        return std::unexpected(noema::server::format_subos_net_error(err));
+    }
+    return {};
+}
+
+struct MiyuImPidOnly {
+    std::optional<std::int64_t> pid{};
+};
+
+bool is_miyu_im_process_alive(
+    std::string_view subos_name,
+    const std::filesystem::path& status_json_path,
+    const std::vector<std::string>& publish_specs) {
+    auto raw = read_text_file(status_json_path);
+    if (raw.empty()) return false;
+    MiyuImPidOnly parsed{};
+    constexpr auto kOpts = glz::opts{.error_on_unknown_keys = false};
+    if (glz::read<kOpts>(parsed, raw) || !parsed.pid.has_value() || *parsed.pid <= 0) {
+        return false;
+    }
+    if (subos_name.empty()) {
+        std::error_code ec;
+        return std::filesystem::exists("/proc/" + std::to_string(*parsed.pid), ec);
+    }
+    noema::subos::Manager mgr;
+    if (auto sr = mgr.is_running(subos_name); !sr || !*sr) {
+        return false;
+    }
+    auto chk = noema::process::run_capture(subos_exec_published_spec(
+        subos_name, publish_specs, "sh", {"-c", "kill -0 " + std::to_string(*parsed.pid)}));
+    return chk && chk->exit_code == 0;
+}
+
+std::expected<bool, std::string> start_and_verify_miyu_im(
+    std::string_view subos_name,
+    const std::string& run_miyu,
+    std::uint16_t ws_port) {
+    auto mh = noema::server::miyu_home_for(subos_name);
+    auto status_path = mh / "var" / "lib" / "im" / "status.json";
+    auto pub = subos_name.empty()
+                   ? std::vector<std::string>{}
+                   : noema::server::read_miyu_im_publish_specs(subos_name, "http://127.0.0.1:8302", ws_port);
+    if (!subos_name.empty()) {
+        if (auto started = ensure_subos_session_running(subos_name, pub); !started) {
+            return std::unexpected("启动 SubOS 会话失败: " + started.error());
+        }
+    }
+    auto run_im = [&](const std::string& subcmd) {
+        if (subos_name.empty()) {
+            return noema::process::run_capture({.executable = run_miyu, .args = {"im", subcmd}});
+        }
+        return noema::process::run_capture(subos_exec_published_spec(
+            subos_name, pub, "sh", {"-c", "\"$HOME/.local/bin/miyu\" im " + subcmd}));
+    };
+    if (is_miyu_im_process_alive(subos_name, status_path, pub)) {
+        return false;
+    }
+    auto sr = run_im("start");
+    if (!sr || sr->exit_code != 0) {
+        std::string err = !sr ? sr.error() : trim_pv(sr->stderr_text.empty() ? sr->stdout_text : sr->stderr_text);
+        return std::unexpected(noema::server::format_subos_net_error(err));
+    }
+    for (int i = 0; i < 16; ++i) {
+        if (is_miyu_im_process_alive(subos_name, status_path, pub)) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{500});
+    }
+    auto st = run_im("status");
+    std::string detail = st ? trim_pv(st->stdout_text.empty() ? st->stderr_text : st->stdout_text) : st.error();
+    return std::unexpected("miyu-im 尚未就绪: " + detail);
 }
 
 StandaloneBootstrapResult bootstrap_deepsuki_standalone(
@@ -367,3 +486,82 @@ StandaloneBootstrapResult bootstrap_deepsuki_standalone(
 }
 
 }  // namespace noema::server::detail
+
+namespace noema::server {
+
+std::filesystem::path miyu_home_for(std::string_view subos_name) {
+    if (subos_name.empty()) return detail::expand_home_pv("~/.miyu");
+    // xlings private sandboxes use neutral HOME=/home/user.
+    auto base = noema::model::xlings_home_dir() / "subos" / subos_name / "home";
+    std::error_code ec;
+    if (std::filesystem::is_directory(base / "user", ec) || !std::filesystem::is_directory(base / ".miyu", ec)) {
+        return base / "user" / ".miyu";
+    }
+    return base / ".miyu";
+}
+
+bool is_miyu_im_status_starting(std::string_view status_text) {
+    return status_text.find("is starting") != std::string_view::npos ||
+           status_text.find("正在启动") != std::string_view::npos ||
+           status_text.find("not running") != std::string_view::npos ||
+           status_text.find("未运行") != std::string_view::npos ||
+           status_text.find("stopped") != std::string_view::npos ||
+           status_text.find("已停止") != std::string_view::npos;
+}
+
+std::vector<std::string> read_miyu_im_publish_specs(
+    std::string_view subos_name,
+    std::string_view admin_url,
+    std::uint16_t fallback_ws_port) {
+    std::vector<std::uint16_t> ports;
+    auto push_port = [&](std::uint16_t p) {
+        if (p == 0) return;
+        if (!std::ranges::contains(ports, p)) ports.push_back(p);
+    };
+    auto cfg_raw = detail::read_text_file(miyu_home_for(subos_name) / "etc" / "config.toml");
+    auto [start, end] = detail::find_section_bounds(cfg_raw, "[im.qq]");
+    if (start != std::string_view::npos) {
+        auto sec = std::string_view{cfg_raw}.substr(start, end - start);
+        std::size_t pos = 0;
+        while (pos < sec.size()) {
+            auto nl = sec.find('\n', pos);
+            auto line = detail::trim_pv(sec.substr(pos, nl == std::string_view::npos ? sec.size() - pos : nl - pos));
+            pos = nl == std::string_view::npos ? sec.size() : nl + 1;
+            if (line.empty() || line.front() == '#') continue;
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            if (detail::trim_pv(std::string_view{line}.substr(0, eq)) == "ports") {
+                for (auto p : detail::parse_toml_ports(std::string_view{line}.substr(eq + 1))) {
+                    push_port(p);
+                }
+            }
+        }
+    }
+    if (ports.empty()) push_port(fallback_ws_port > 0 ? fallback_ws_port : 8301);
+
+    std::uint16_t web_port = 8302;
+    if (!admin_url.empty()) {
+        auto colon = admin_url.rfind(':');
+        if (colon != std::string_view::npos && colon + 1 < admin_url.size()) {
+            auto tail = admin_url.substr(colon + 1);
+            auto slash = tail.find('/');
+            if (slash != std::string_view::npos) tail = tail.substr(0, slash);
+            std::uint16_t parsed = 0;
+            auto [ptr, ec] = std::from_chars(tail.data(), tail.data() + tail.size(), parsed);
+            if (ec == std::errc{} && ptr == tail.data() + tail.size() && parsed > 0) {
+                web_port = parsed;
+            }
+        }
+    }
+    push_port(web_port);
+
+    std::vector<std::string> out;
+    out.reserve(ports.size());
+    for (auto p : ports) {
+        auto ps = std::to_string(p);
+        out.push_back("127.0.0.1/" + ps + ":" + ps);
+    }
+    return out;
+}
+
+}  // namespace noema::server
