@@ -9,6 +9,11 @@ import mcpplibs.mwrap.glaze;
 namespace noema::server::detail {
 
 std::string trim_pv(std::string_view s);
+noema::process::RunSpec subos_exec_published_spec(
+    std::string_view subos_name,
+    const std::vector<std::string>& publish_specs,
+    std::string_view inner_command,
+    const std::vector<std::string>& inner_args);
 std::string find_host_binary(std::string_view name);
 
 struct PostUpdateRestartOutcome {
@@ -161,8 +166,10 @@ noema::process::RunSpec service_command_spec(
             }
             shell_cmd.push_back('\'');
         }
-        return noema::subos::resolve_run_spec(
-            noema::subos::wrap_exec_spec(svc.subos_name, "sh", {"-c", std::move(shell_cmd)}));
+        auto pub = (svc.role == "native_agent" || svc.id == "miyu_im")
+                       ? read_miyu_im_publish_specs(svc.subos_name, svc.admin_url, 8301)
+                       : std::vector<std::string>{};
+        return subos_exec_published_spec(svc.subos_name, pub, "sh", {"-c", std::move(shell_cmd)});
     }
     return {.executable = svc.command.empty() ? find_host_binary("miyu") : svc.command, .args = args};
 }

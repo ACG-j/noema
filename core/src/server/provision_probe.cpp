@@ -265,32 +265,70 @@ noema::model::SetupProbe build_setup_probe(const noema::model::AppConfig& config
         }
     }
 
-    auto im_status_path = expand_home_pv("~/.miyu/var/lib/im/status.json");
-    std::error_code ec;
-    if (std::filesystem::exists(im_status_path, ec)) {
-        std::ifstream ifs(im_status_path, std::ios::binary);
+    auto load_im_status = [&](const std::filesystem::path& path, bool trust_subos_session) {
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec)) return;
+        std::ifstream ifs(path, std::ios::binary);
         std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
         MiyuImStatusFile st{};
         constexpr auto kOpts = glz::opts{.error_on_unknown_keys = false};
-        if (!glz::read<kOpts>(st, content)) {
-            if (st.running.has_value()) {
-                probe.miyu.im_running = *st.running;
-            } else if (st.pid.has_value() && *st.pid > 0) {
-                probe.miyu.im_running = std::filesystem::exists("/proc/" + std::to_string(*st.pid), ec);
-            }
-            if (st.napcat.has_value()) {
-                probe.miyu.im_peer_connected = st.napcat->connected.value_or(false);
-            }
+        if (glz::read<kOpts>(st, content)) return;
+        if (st.running.has_value()) {
+            probe.miyu.im_running = *st.running;
+        } else if (st.pid.has_value() && *st.pid > 0) {
+            probe.miyu.im_running = trust_subos_session
+                                        ? true
+                                        : std::filesystem::exists("/proc/" + std::to_string(*st.pid), ec);
         }
-    }
+        if (st.napcat.has_value()) {
+            probe.miyu.im_peer_connected = st.napcat->connected.value_or(false);
+        }
+    };
+    load_im_status(expand_home_pv("~/.miyu/var/lib/im/status.json"), false);
+    std::error_code ec;
 
     probe.miyu.subos_exists = subos_exists(probe.miyu.subos_name);
     if (probe.miyu.subos_exists && probe.xlings.available) {
-        auto chk = noema::process::run_capture(
-            noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(probe.miyu.subos_name, "sh", {"-c", "test -x \"$HOME/.local/bin/miyu\""})));
+        noema::subos::Manager mgr;
+        auto subos_running = mgr.is_running(probe.miyu.subos_name);
+        bool running_now = subos_running && *subos_running;
+        if (!probe.miyu.im_running && running_now) {
+            load_im_status(noema::server::miyu_home_for(probe.miyu.subos_name) / "var" / "lib" / "im" / "status.json", true);
+        }
+        auto subos_exec = [&](std::string_view cmd) {
+            if (running_now) {
+                auto pub = noema::server::read_miyu_im_publish_specs(probe.miyu.subos_name);
+                std::vector<std::string> args = {"subos", "exec", probe.miyu.subos_name};
+                for (const auto& p : pub) {
+                    args.emplace_back("--publish");
+                    args.push_back(p);
+                }
+                args.emplace_back("--");
+                args.emplace_back("sh");
+                args.emplace_back("-c");
+                args.emplace_back(cmd);
+                return noema::process::run_capture(noema::subos::resolve_run_spec({.executable = "xlings", .args = std::move(args)}));
+            }
+            return noema::process::run_capture(
+                noema::subos::resolve_run_spec(noema::subos::wrap_exec_spec(probe.miyu.subos_name, "sh", {"-c", std::string{cmd}})));
+        };
+        auto chk = subos_exec("test -x \"$HOME/.local/bin/miyu\"");
         probe.miyu.subos_installed = chk && chk->exit_code == 0;
         if (probe.miyu.subos_installed && !probe.miyu.im_installed) {
-            probe.miyu.im_installed = is_miyu_im_installed("", probe.miyu.subos_name);
+            auto pl = subos_exec("\"$HOME/.local/bin/miyu\" pkg list");
+            if (pl && pl->exit_code == 0) {
+                std::string_view out = pl->stdout_text;
+                while (!out.empty()) {
+                    auto nl = out.find('\n');
+                    auto line = nl == std::string_view::npos ? out : out.substr(0, nl);
+                    if (line.starts_with("im:") || line.starts_with("im ")) {
+                        probe.miyu.im_installed = true;
+                        break;
+                    }
+                    if (nl == std::string_view::npos) break;
+                    out.remove_prefix(nl + 1);
+                }
+            }
         }
     }
     if (probe.xlings.miyu_installed && (probe.miyu.host_path.empty() || is_xlings_miyu_path(probe.miyu.host_path))) {
