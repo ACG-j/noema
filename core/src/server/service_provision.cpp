@@ -254,7 +254,9 @@ std::expected<noema::model::ManagedServiceConfig, std::string> provision_deepsuk
                  "--mount", env_path.string() + ":/opt/deepsuki/env:ro"},
     });
     if (!cf || cf->exit_code != 0) {
-        return std::unexpected("failed to configure SubOS " + subos_name);
+        std::string err = !cf ? cf.error() : trim_pv(cf->stderr_text.empty() ? cf->stdout_text : cf->stderr_text);
+        return std::unexpected("failed to configure SubOS " + subos_name +
+                               (err.empty() ? "" : ": " + format_subos_net_error(err)));
     }
 
     std::uint16_t publish_ob = (req.bind_mode == "channel") ? onebot_port : 0;
